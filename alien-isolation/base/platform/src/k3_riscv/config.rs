@@ -32,6 +32,8 @@ pub const K3_PCIE_SPACE: &[(&str, usize, usize)] = &[
     // APMU block that holds PCIe clock/reset controls. The block starts at
     // 0xd4282800, so map the containing page.
     ("apmu-pcie", 0xd428_2000, 0x1000),
+    // APB spare block used by the K3 PCIe PHY calibration registers.
+    ("apb-spare", 0xd409_0000, 0x1000),
 ];
 
 /// CPU address chosen for the first K3 NVMe BAR (1:1 with its PCI address).

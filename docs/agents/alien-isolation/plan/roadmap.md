@@ -80,6 +80,14 @@ QEMU 新增两个隔离性场景：`blk-crash` 让块域在首次读块时 panic
 M5B/M5C 仍等待带盘板卡；M6 中依赖板端的部分只做了 2/8 核启动与 SD 读取
 回归。
 
+M5B-1（K3 PCIe 自主初始化）完成了准备阶段：从 SpacemiT 公开内核的
+`wip/k3-pcie` 分支取得初始化顺序，导出控制 DTB 的四个 PCIe 端点，并用
+只读探针 `k3-pcie-probe` 实测 APMU、Port0 PHY 与 rcal 寄存器。结论是
+Port4 的 DBI/PHY 在时钟关闭时会挂死总线，且其 app 块低 3 位为 0、bit30
+仍保持 PHY 复位；Port0/Port3 的对应位为 1。记录见
+[`../setup/k3-pcie-selfinit.md`](../setup/k3-pcie-selfinit.md)。下一步是最小
+写入实验，需单独确认。
+
 ## 与旧计划的对应
 
 ```text

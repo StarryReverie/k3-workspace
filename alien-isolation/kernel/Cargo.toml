@@ -54,6 +54,8 @@ time-tick = []
 # Stop after the TCB is initialized. Used for the K3 diagnostic image before
 # the PLIC/virtio based domain set has a K3 replacement.
 k3-diag = []
+# Read-only dump of the K3 PCIe/PHY/APMU registers in the diagnostic image.
+k3-pcie-probe = []
 # Embed the initramfs into the K3 kernel. The U-Boot control DTB does not
 # reliably carry a ramdisk, so the shell image avoids depending on it.
 k3-initrd = ["platform/k3-initrd"]

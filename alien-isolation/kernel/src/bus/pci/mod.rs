@@ -15,6 +15,11 @@ use platform::println;
 mod device;
 use device::PciBus;
 
+#[cfg(feature = "k3-pcie-probe")]
+mod probe;
+#[cfg(feature = "k3-pcie-probe")]
+pub use probe::probe as probe_k3_registers;
+
 /// Scaffolding for the PCI bus driver registry, kept for later stages.
 static PCI_BUS: Mutex<PciBus> = Mutex::new(PciBus::new());
 

@@ -59,6 +59,8 @@ fn diag_main(hart_id: usize) {
         println!("{:#?}", machine_info);
         mem::init_memory_system(machine_info.memory.end, true);
         arch::allow_access_user_memory();
+        #[cfg(feature = "k3-pcie-probe")]
+        bus::pci::probe_k3_registers();
         println!("K3_BOOT_OK");
         BOOT_DONE.store(true, Ordering::SeqCst);
     } else {
