@@ -120,6 +120,27 @@ APB spare:
   PCIe/USB3 lane matrix 配置。
 - PHY Port0 的基线值可作为 PHY 初始化完成后的对照。
 
+### 3.3 单步写入结果
+
+在 U-Boot 中只置 Port4 app 块的 bit0–2：
+
+```text
+mw.l 0xd42829e8 0x40000707
+md.l 0xd42829e8 1        -> 40000707
+md.l 0x80000000 1        -> 0002201f   (Port0 对照)
+md.l 0x81000000 4        -> 70211e5d 00100000 07800001 00010000
+md.l 0x81000070 1        -> 00420010
+md.l 0x81000710 1        -> 00010120
+```
+
+结论：
+
+- bit0–2 是 PCIe 端口的 DBI/AXI 时钟门控。置位后 Port4 的 DBI 不再挂死，
+  说明时钟路径正确。
+- Port4 的 DBI 内容不是 `201f:0002`，而是未初始化值。完整序列仍需软复位
+  并写入 vendor/device ID。
+- 该写入只改变 APMU 的 3 个位，掉电即恢复，不影响 Port0/Port3。
+
 ## 4. 与参考驱动的对应
 
 `pcie-spacemit-k1.c` 的 K3 分支顺序：
@@ -141,10 +162,10 @@ Port4 的 bit30 为 1、bit6 为 0。
 
 ## 5. 下一步
 
-1. 单步写入：只把 Port4 app 块的 bit0–2 置位，验证 DBI 是否可读。这是
-   最小、可回滚的写操作。
-2. 若 DBI 可读，按参考顺序完成 PHY、PERST#、LTSSM，并读取配置空间。
-3. 全过程放在专用 `k3-pcie-probe` 镜像中，默认启动路径不变。
+1. 已完成单步写入：置位 Port4 app 块 bit0–2 后 DBI 可读。
+2. 下一步需要软复位、写 vendor/device ID，并初始化 `pcie-phy5`。
+3. 之后按参考顺序处理 PERST#、LTSSM，并读取配置空间。
+4. 全过程放在专用 `k3-pcie-probe` 镜像中，默认启动路径不变。
 
 ## 6. 风险
 

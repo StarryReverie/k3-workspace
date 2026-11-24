@@ -84,9 +84,10 @@ M5B-1（K3 PCIe 自主初始化）完成了准备阶段：从 SpacemiT 公开内
 `wip/k3-pcie` 分支取得初始化顺序，导出控制 DTB 的四个 PCIe 端点，并用
 只读探针 `k3-pcie-probe` 实测 APMU、Port0 PHY 与 rcal 寄存器。结论是
 Port4 的 DBI/PHY 在时钟关闭时会挂死总线，且其 app 块低 3 位为 0、bit30
-仍保持 PHY 复位；Port0/Port3 的对应位为 1。记录见
-[`../setup/k3-pcie-selfinit.md`](../setup/k3-pcie-selfinit.md)。下一步是最小
-写入实验，需单独确认。
+仍保持 PHY 复位；Port0/Port3 的对应位为 1。单步写入确认了 bit0–2 是
+DBI 时钟门控：置位后 DBI 可读，但内容仍是未初始化值。记录见
+[`../setup/k3-pcie-selfinit.md`](../setup/k3-pcie-selfinit.md)。下一步是
+软复位、vendor/device ID 与 PHY 初始化，需单独确认。
 
 ## 与旧计划的对应
 
