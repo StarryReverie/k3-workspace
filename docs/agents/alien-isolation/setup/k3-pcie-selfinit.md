@@ -141,6 +141,28 @@ md.l 0x81000710 1        -> 00010120
   并写入 vendor/device ID。
 - 该写入只改变 APMU 的 3 个位，掉电即恢复，不影响 Port0/Port3。
 
+### 3.4 PHY 可访问性
+
+同样的时钟写入后，Port4 PHY 也可访问：
+
+```text
+md.l 0x82200000 4 -> 00000302 00000040 00000178 8f55a988
+md.l 0x82b00000 2 -> 00c0a000 88000000
+```
+
+与 Port0 的 PHY 对照：
+
+| 寄存器 | Port0 | Port4 |
+|---|---|---|
+| version | `0x302` | `0x302` |
+| reset_cfg | `0x4000` | `0x0040` |
+| clk_cfg | `0x0979`（PLL_READY、INIT_DONE） | `0x0178`（均未置位） |
+| mode_cfg | `0x8f55a98c` | `0x8f55a988` |
+
+Port4 的 PHY 时钟已经打开（app 块 bit8–10 原本就置位），但 PLL 未锁定、
+初始化未完成。因此下一步只需执行 PHY 初始化序列，不涉及 PERST# 与
+LTSSM。
+
 ## 4. 与参考驱动的对应
 
 `pcie-spacemit-k1.c` 的 K3 分支顺序：
@@ -162,9 +184,11 @@ Port4 的 bit30 为 1、bit6 为 0。
 
 ## 5. 下一步
 
-1. 已完成单步写入：置位 Port4 app 块 bit0–2 后 DBI 可读。
-2. 下一步需要软复位、写 vendor/device ID，并初始化 `pcie-phy5`。
-3. 之后按参考顺序处理 PERST#、LTSSM，并读取配置空间。
+1. 已完成单步写入：置位 Port4 app 块 bit0–2 后 DBI 与 PHY 均可访问。
+2. 下一步只做 `pcie-phy5` 初始化，验收标准是 `clk_cfg` 的 bit0 置位
+   （PLL ready）。
+3. PHY 完成后再做软复位、写 vendor/device ID、PERST# 与 LTSSM，并读取
+   配置空间。
 4. 全过程放在专用 `k3-pcie-probe` 镜像中，默认启动路径不变。
 
 ## 6. 风险
