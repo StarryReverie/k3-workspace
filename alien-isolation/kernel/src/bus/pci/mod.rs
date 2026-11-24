@@ -20,6 +20,11 @@ mod probe;
 #[cfg(feature = "k3-pcie-probe")]
 pub use probe::probe as probe_k3_registers;
 
+#[cfg(feature = "k3-pcie-init")]
+mod init;
+#[cfg(feature = "k3-pcie-init")]
+pub use init::init_port4_phy;
+
 /// Scaffolding for the PCI bus driver registry, kept for later stages.
 static PCI_BUS: Mutex<PciBus> = Mutex::new(PciBus::new());
 

@@ -163,6 +163,31 @@ Port4 的 PHY 时钟已经打开（app 块 bit8–10 原本就置位），但 PL
 初始化未完成。因此下一步只需执行 PHY 初始化序列，不涉及 PERST# 与
 LTSSM。
 
+### 3.5 板端 PHY 初始化结果
+
+初期按 `phy-k3-common.c` 实现时 PLL 不锁。改用板端内核真正的实现
+`drivers/pci/controller/dwc/spacemit_pcie_phy.c`（x1、port E 路径）后成功：
+
+```text
+K3 init: before  version=0x302 reset=0x40   clk=0x178  pll1=0x3000f000 pll2=0xa0619c80
+K3 init: port4 ctrl 0x40000700 -> 0x707
+K3 init: after   version=0x302 reset=0x4000 clk=0x979  pll1=0x30002000 pll2=0xa0519c80
+K3 init: Port4 PHY done, pll_ready=true elapsed_ticks=185357
+```
+
+`185357` 个 24 MHz tick 约 7.7 ms。初始化后的 `reset_cfg`、`clk_cfg`、
+`pll1`、`pll2` 与 Port0 完全一致。
+
+与第一次尝试相比，缺失的关键步骤是：
+
+1. **清除 app 寄存器 bit30**（`APP_HOLD_PHY_RST`），否则 PHY 一直在复位；
+2. **向 PHY `0x08` 写 `0x78`**，打开 RX/TX/PCLK/PIPE 四个内部时钟；
+3. `0x140` bit4、`0x64` bit22、`0x18` bit10；
+4. `init_done` 置位后先清 `0x08[10:7]`，再写 bit8（24 MHz aux clock）；
+5. 最后才轮询 `0x08` bit0（PLL ready）。
+
+之前参考的 `phy-k3-common.c` 对应另一种 PHY 绑定，序列不完整。
+
 ## 4. 与参考驱动的对应
 
 `pcie-spacemit-k1.c` 的 K3 分支顺序：
@@ -184,11 +209,11 @@ Port4 的 bit30 为 1、bit6 为 0。
 
 ## 5. 下一步
 
-1. 已完成单步写入：置位 Port4 app 块 bit0–2 后 DBI 与 PHY 均可访问。
-2. 下一步只做 `pcie-phy5` 初始化，验收标准是 `clk_cfg` 的 bit0 置位
-   （PLL ready）。
-3. PHY 完成后再做软复位、写 vendor/device ID、PERST# 与 LTSSM，并读取
-   配置空间。
+1. 已完成：Port4 时钟、DBI/PHY 可访问性、PHY 初始化与 PLL 锁定。
+2. 下一步做链路训练：`phy_ahb` 软复位、清 LTSSM、PERST# 低/高时序、
+   `LTSSM_EN`，然后轮询 `phy_ahb+0x4` 的 bit1 与 bit12。
+3. 若链路 up，再映射 Port4 配置窗口（`0x12c0000000`），用 iATU 读
+   `01:00.0` 的 vendor/device。
 4. 全过程放在专用 `k3-pcie-probe` 镜像中，默认启动路径不变。
 
 ## 6. 风险

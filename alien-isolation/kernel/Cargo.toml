@@ -56,6 +56,8 @@ time-tick = []
 k3-diag = []
 # Read-only dump of the K3 PCIe/PHY/APMU registers in the diagnostic image.
 k3-pcie-probe = []
+# Minimal Port4 PHY initialization in the probe image (no PERST#, no LTSSM).
+k3-pcie-init = ["k3-pcie-probe"]
 # Embed the initramfs into the K3 kernel. The U-Boot control DTB does not
 # reliably carry a ramdisk, so the shell image avoids depending on it.
 k3-initrd = ["platform/k3-initrd"]

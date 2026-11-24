@@ -9,7 +9,7 @@
 #   --disk         also build a FAT32 NVMe test image (shell mode)
 #
 # Environment variables are also accepted: K3_SMP, K3_MODE, OUT_DIR,
-# ALIEN_DIR, KERNEL_BASE, K3_DISK, K3_PCIE_PROBE.
+# ALIEN_DIR, KERNEL_BASE, K3_DISK, K3_PCIE_PROBE, K3_PCIE_INIT.
 #
 # diag:  TCB only, no domains, no userspace. Outputs K3_BOOT_OK.
 # shell: builds K3 domains, user init and bash, and boots to an interactive
@@ -28,6 +28,7 @@ K3_MODE=${K3_MODE:-diag}
 KERNEL_BASE=${KERNEL_BASE:-0x102200000}
 K3_DISK=${K3_DISK:-0}
 K3_PCIE_PROBE=${K3_PCIE_PROBE:-0}
+K3_PCIE_INIT=${K3_PCIE_INIT:-0}
 OUT_DIR=${OUT_DIR:-}
 
 while [ $# -gt 0 ]; do
@@ -211,6 +212,13 @@ if [ "$K3_PCIE_PROBE" = "1" ]; then
     fi
     FEATURES+=(--features k3-pcie-probe)
 fi
+if [ "$K3_PCIE_INIT" = "1" ]; then
+    if [ "$K3_MODE" != "diag" ]; then
+        echo "K3_PCIE_INIT requires --mode diag" >&2
+        exit 2
+    fi
+    FEATURES+=(--features k3-pcie-init)
+fi
 (
     cd "$ALIEN_DIR"
     PLATFORM=k3 SMP="$K3_SMP" KERNEL_BASE="$KERNEL_BASE" \
@@ -272,6 +280,7 @@ MODE=$K3_MODE
 SMP=$K3_SMP
 DISK=$K3_DISK
 PCIE_PROBE=$K3_PCIE_PROBE
+PCIE_INIT=$K3_PCIE_INIT
 KERNEL_BASE=$KERNEL_BASE
 ENTRY=$ENTRY_ADDR
 EOF
