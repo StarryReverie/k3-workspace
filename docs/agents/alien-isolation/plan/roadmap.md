@@ -85,9 +85,13 @@ M5B-1（K3 PCIe 自主初始化）完成了准备阶段：从 SpacemiT 公开内
 只读探针 `k3-pcie-probe` 实测 APMU、Port0 PHY 与 rcal 寄存器。结论是
 Port4 的 DBI/PHY 在时钟关闭时会挂死总线，且其 app 块低 3 位为 0、bit30
 仍保持 PHY 复位；Port0/Port3 的对应位为 1。单步写入确认了 bit0–2 是
-DBI 时钟门控：置位后 DBI 可读，但内容仍是未初始化值。记录见
-[`../setup/k3-pcie-selfinit.md`](../setup/k3-pcie-selfinit.md)。下一步是
-软复位、vendor/device ID 与 PHY 初始化，需单独确认。
+DBI 时钟门控，置位后 DBI 可读。随后按板端 `spacemit_pcie_phy.c` 完成
+Port4 PHY 初始化：清除 bit30、写 PHY 内部时钟、配置 PLL 与 lane，PLL 在
+约 7.7 ms 内锁定，寄存器状态与 Port0 一致。记录见
+[`../setup/k3-pcie-selfinit.md`](../setup/k3-pcie-selfinit.md)。
+
+链路训练（SOFT_RESET、PERST# 时序、LTSSM_EN 与配置空间读取）已完成方案
+设计，但按当前决定暂停，待确认后继续。
 
 ## 与旧计划的对应
 
