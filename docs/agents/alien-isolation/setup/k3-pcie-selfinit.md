@@ -1,4 +1,4 @@
-# K3 PCIe 自主初始化准备
+# K3 PCIe 自主初始化
 
 适用硬件：BananaPi / SpacemiT K3（`spacemit k3 com260 ifx board`）
 适用系统：AlienOS `isolation`，K3 平台
