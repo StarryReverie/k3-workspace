@@ -47,6 +47,10 @@ M4 已完成，记录见 [`../setup/k3-storage.md`](../setup/k3-storage.md) 与
 域，复用 `shadow_blk`/`cache_blk` 块栈，在板端把 SD 卡 FAT 分区挂载到
 `/mnt`，2 核与 8 核均能读取 `HELLO.TXT`。无卡时跳过块栈并继续启动。
 
+M4 之后的 SD/FAT 写扩展已完成：新增 CMD24 单块写、`cache_blk` 脏页回写、
+devfs 的 flush/fsync 与 VFS close flush。写支持由 `K3_SD_WRITE=1` 启用，
+默认仍编译为只读。QEMU `fat-write` 与板端写、重启持久化、删除测试均已通过。
+
 M5A 已完成，记录见 [`../setup/qemu-nvme.md`](../setup/qemu-nvme.md) 与
 [`../testing/qemu-nvme.md`](../testing/qemu-nvme.md)：TCB 增加 ECAM 枚举与
 BAR 分配，新增只读 `nvme` 块设备域，QEMU 1/2/8 核均能 Identify、挂载 FAT

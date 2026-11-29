@@ -159,7 +159,7 @@ virtio，UART 也不是 16550 兼容的编程模型。
 |---|---|---|
 | 外部中断 | PLIC | IMSIC + APLIC |
 | 控制台 | SBI 或 16550 | SBI 输出，XScale 型 UART |
-| 块设备 | virtio-mmio | SDHCI（M4 只读）、NVMe（M5A，QEMU） |
+| 块设备 | virtio-mmio | SDHCI（M4 只读，M4+ 可选写）、NVMe（M5A，QEMU） |
 | 启动方式 | `-kernel` 与 `-initrd` | U-Boot FIT 与 `bootm` |
 | 链接地址 | `0x80200000` | `0x102200000` |
 | 时间基准 | 12.5 MHz | 24 MHz |
@@ -206,10 +206,13 @@ K3 板端 DTB 同时暴露两套 S-level IMSIC/APLIC。内核优先选择带
 
 M4 新增 `k3_sd` 块设备域，直接访问 `sdh@d4280000`：
 
-- 标准 SDHCI 寄存器，轮询 PIO 单块读，无 DMA 与中断。
-- `Present State` 的缓冲区就绪位为 bit11（通用 SDHCI 为 bit9）。
+- 标准 SDHCI 寄存器，轮询 PIO 单块读写，无 DMA 与中断。
+- `Present State` 的可读就绪位为 bit11（通用 SDHCI 为 bit9），写就绪位为 bit10。
 - 读取 MBR 后取第一个 FAT 分区，`get_capacity` 返回分区扇区数。
-- `write_block` 返回 `EROFS`，保持只读。
+- 默认编译为只读；`K3_SD_WRITE=1` 启用 CMD24 单块写，`write_block` 才生效。
+- `cache_blk` 维护 4 KiB 脏页列表，`flush` 时回写，错误向上传播。
+- `devfs` 的 `flush`/`fsync` 下发到块栈；VFS 在关闭可写文件时尝试 flush。
+- 只读卡或开启写保护时返回 `EROFS`，读路径保持可用。
 
 块栈保持通用结构：`block-1` → `shadow_blk-1` → `cache_blk-1` →
 `/dev/sda` → FAT。内核在 `get_capacity()` 为 0 时不创建块栈，因此无卡启动
@@ -241,6 +244,7 @@ BAR 与 iATU Outbound 映射。
 |---|---|
 | M3 中断与控制台 | 完成：AIA 初始化、UART IRQ 与中断驱动 shell；板端 2/8 核通过 |
 | M4 存储 | 完成：SDHCI 只读块设备域；FAT 挂载 `/mnt`；板端 2/8 核读取文件 |
+| M4+ SD 写 | 完成（可选）：CMD24、脏页回写、fsync/close flush；QEMU 与板端验证 |
 | M5A QEMU NVMe | 完成：ECAM 枚举、BAR 分配、NVMe 域与 1/2/8 核回归 |
 | M5B K3 链路 | TCB 路径完成；Port4 时钟、DBI/PHY 与 PHY 初始化完成，PLL 已锁定；链路训练暂缓 |
 | M5C K3 NVMe | 暂缓：复用 NVMe 域完成 Identify、分区与挂载；需 NVMe 板卡与链路训练 |

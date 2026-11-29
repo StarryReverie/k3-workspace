@@ -108,3 +108,18 @@ serial websocket read failed: Connection reset
 - QEMU 7 场景、K3 6 场景、`pci-core` 6 个单元测试全部通过。
 - 板端 2/8 核启动、SD 读取与 PCIe 降级保持 M4/M5B 的行为。
 - 两个新增场景确实覆盖了域 panic 恢复与热替换，不是空断言。
+
+## 6. SD/FAT 写改动回归
+
+M6 之后新增可选 SD/FAT 写支持，重新跑了相关矩阵：
+
+| 项目 | 结果 |
+|---|---|
+| QEMU 矩阵（新增 `fat-write`） | 8/8；`smp-8` 首次 readiness 超时，重试通过 |
+| K3 高地址 QEMU | 6/6 |
+| 板端 SD 写 | 写入、读回、重启持久化、删除均通过 |
+| 板端读取回归 | 原有 `HELLO.TXT` 仍可读 |
+
+这不是一次清空 `target/` 的全量干净构建，而是基于现有构建目录的增量验证。
+QEMU `fat-write` 会在 QEMU 退出后由主机检查 `sdcard.img` 中的
+`wtest.txt`；板端细节见 [`k3-storage.md`](k3-storage.md)。

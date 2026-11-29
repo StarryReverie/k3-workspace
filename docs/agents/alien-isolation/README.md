@@ -15,7 +15,7 @@
 | K3 诊断内核 | 完成，高地址 QEMU 与真实板卡 1/2/8 核 |
 | K3 控制台与 shell | 完成，QEMU 1/2/8 核；板端 2/8 核可交互 |
 | K3 AIA 中断 | 完成，UART IRQ 10（QEMU）/42（K3）中断驱动 |
-| K3 SDHCI 与 FAT | 完成，只读块设备，板端 2/8 核挂载 `/mnt` |
+| K3 SDHCI 与 FAT | 完成，默认只读；`K3_SD_WRITE=1` 启用单块写，板端已验证写、重启持久化与删除 |
 | QEMU PCIe 与 NVMe | 完成，ECAM 枚举、BAR 分配、只读 NVMe 域，1/2/8 核 |
 | K3 PCIe 链路 | Linux 侧确认：Port4 为 RTL8852 WiFi，Port0（x4 M.2）Link down，未发现 NVMe |
 | K3 PCIe TCB 路径 | 完成，DTB 解析、条件映射、iATU 与 Link down 降级；板端 SD 回退正常 |
@@ -52,7 +52,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`setup/k3-platform.md`](setup/k3-platform.md) | K3 平台配置、诊断镜像与 FIT |
 | [`setup/k3-console.md`](setup/k3-console.md) | K3 UART、域调整与多核启动修复 |
 | [`setup/k3-aia.md`](setup/k3-aia.md) | IMSIC/APLIC、UART IRQ 与中断驱动控制台 |
-| [`setup/k3-storage.md`](setup/k3-storage.md) | SDHCI 块设备域、块栈与 FAT 挂载 |
+| [`setup/k3-storage.md`](setup/k3-storage.md) | SDHCI 读写、块栈、脏页回写与 FAT |
 | [`setup/qemu-nvme.md`](setup/qemu-nvme.md) | QEMU ECAM 枚举、BAR 分配与 NVMe 域 |
 | [`setup/k3-pcie-recon.md`](setup/k3-pcie-recon.md) | K3 PCIe 端口、APMU/PHY 与链路取证 |
 | [`setup/k3-pcie.md`](setup/k3-pcie.md) | K3 PCIe TCB 路径、iATU 与降级 |
@@ -61,7 +61,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`testing/k3-qemu.md`](testing/k3-qemu.md) | K3 诊断内核的高地址 QEMU 回归 |
 | [`testing/k3-board.md`](testing/k3-board.md) | K3 诊断内核的真实板卡启动 |
 | [`testing/k3-shell.md`](testing/k3-shell.md) | K3 shell 的 QEMU 与板端回归 |
-| [`testing/k3-storage.md`](testing/k3-storage.md) | SDHCI、块栈与 FAT 的板端回归 |
+| [`testing/k3-storage.md`](testing/k3-storage.md) | SDHCI 读写、块栈与 FAT 回归 |
 | [`testing/qemu-nvme.md`](testing/qemu-nvme.md) | QEMU NVMe 1/2/8 核回归与板端回退 |
 | [`testing/pcie-core.md`](testing/pcie-core.md) | PCIe 枚举、BAR 与 iATU 的主机侧单元测试 |
 | [`testing/domain-recovery.md`](testing/domain-recovery.md) | 块域崩溃恢复、热替换与 TCB 加固 |
