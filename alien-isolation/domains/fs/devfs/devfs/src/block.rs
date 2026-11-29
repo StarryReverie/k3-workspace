@@ -44,10 +44,10 @@ impl VfsFile for BLKDevice {
         unimplemented!()
     }
     fn flush(&self) -> VfsResult<()> {
-        Ok(())
+        self.device.flush().map_err(|_| VfsError::IoError)
     }
     fn fsync(&self) -> VfsResult<()> {
-        Ok(())
+        self.device.flush().map_err(|_| VfsError::IoError)
     }
 }
 
@@ -58,7 +58,7 @@ impl VfsInode for BLKDevice {
     fn get_attr(&self) -> VfsResult<VfsFileStat> {
         Ok(VfsFileStat {
             st_rdev: self.device_id.id(),
-            st_size: self.device.get_capacity().unwrap(),
+            st_size: self.device.get_capacity().unwrap_or(0).saturating_mul(512),
             st_blksize: 512,
             ..Default::default()
         })

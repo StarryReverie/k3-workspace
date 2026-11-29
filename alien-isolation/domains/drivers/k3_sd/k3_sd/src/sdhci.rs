@@ -2,7 +2,8 @@
 //!
 //! The controller follows the SDHCI register layout, but its Present State
 //! buffer-ready bits are two positions higher than the generic specification.
-//! Only PIO single-block reads are implemented; M4 mounts the card read-only.
+//! PIO single-block reads and writes are implemented; DMA and interrupts are
+//! not used.
 
 use basic::{config::CLOCK_FREQ, io::SafeIORegion, println, time::read_timer};
 
@@ -30,7 +31,9 @@ const REG_TRANSFER_MODE: usize = 0x00c;
 const PS_CMD_INHIBIT: u32 = 1 << 0;
 const PS_DAT_INHIBIT: u32 = 1 << 1;
 /// K3 shifts the generic buffer-ready bits by two.
+const PS_BUFFER_WRITE_ENABLE: u32 = 1 << 10;
 const PS_BUFFER_READ_ENABLE: u32 = 1 << 11;
+const PS_WRITE_PROTECT: u32 = 1 << 19;
 
 const INT_CMD_COMPLETE: u16 = 1 << 0;
 const INT_TRANSFER_COMPLETE: u16 = 1 << 1;
@@ -52,6 +55,7 @@ const CMD_INDEX: u16 = 0x10;
 const CMD_DATA: u16 = 0x20;
 
 const TM_READ: u16 = 0x10;
+const TM_WRITE: u16 = 0x00;
 const TM_BLOCK_COUNT_ENABLE: u16 = 0x02;
 
 pub const BLOCK_SIZE: usize = 512;
@@ -293,7 +297,10 @@ impl SdhciHost {
             println!("SDHCI: ACMD6 failed");
             return false;
         }
-        self.write8(REG_HOST_CONTROL, self.read8(REG_HOST_CONTROL) | HOST_CTRL_4BIT);
+        self.write8(
+            REG_HOST_CONTROL,
+            self.read8(REG_HOST_CONTROL) | HOST_CTRL_4BIT,
+        );
 
         let _ = self.command(16, BLOCK_SIZE as u32, CMD_RESP_48 | CMD_CRC | CMD_INDEX);
         println!(
@@ -346,6 +353,10 @@ impl SdhciHost {
         }
     }
 
+    fn is_write_protected(&self) -> bool {
+        self.read32(REG_PRESENT_STATE) & PS_WRITE_PROTECT != 0
+    }
+
     fn read_block(&mut self, block: u64, buf: &mut [u8]) -> Result<(), ()> {
         if buf.len() != BLOCK_SIZE {
             return Err(());
@@ -378,6 +389,51 @@ impl SdhciHost {
             return Err(());
         }
         Ok(())
+    }
+
+    fn write_block(&mut self, block: u64, buf: &[u8]) -> Result<(), ()> {
+        if buf.len() != BLOCK_SIZE {
+            return Err(());
+        }
+        if self.is_write_protected() {
+            return Err(());
+        }
+        self.write16(REG_BLOCK_SIZE, BLOCK_SIZE as u16);
+        self.write16(REG_BLOCK_COUNT, 1);
+        self.write16(REG_TRANSFER_MODE, TM_WRITE | TM_BLOCK_COUNT_ENABLE);
+        self.command(
+            24,
+            self.block_argument(block),
+            CMD_RESP_48 | CMD_CRC | CMD_INDEX | CMD_DATA,
+        )?;
+
+        let mut offset = 0;
+        while offset < BLOCK_SIZE {
+            if !self.wait_state(PS_BUFFER_WRITE_ENABLE, true, 500) {
+                return Err(());
+            }
+            let word = u32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap());
+            self.write32(REG_BUFFER, word);
+            offset += 4;
+        }
+        if !self.wait_status(INT_TRANSFER_COMPLETE, 500) {
+            return Err(());
+        }
+        self.write16(REG_NORMAL_INT_STATUS, INT_TRANSFER_COMPLETE);
+        let error = self.read16(REG_ERROR_INT_STATUS);
+        if error != 0 {
+            self.write16(REG_ERROR_INT_STATUS, error);
+            return Err(());
+        }
+        self.flush()
+    }
+
+    fn flush(&mut self) -> Result<(), ()> {
+        if self.wait_state(PS_DAT_INHIBIT, false, 500) {
+            Ok(())
+        } else {
+            Err(())
+        }
     }
 }
 
@@ -437,8 +493,25 @@ impl SdhciBlockDevice {
     }
 
     pub fn read_block(&mut self, block: u32, buf: &mut [u8]) -> Result<(), ()> {
-        self.host
-            .read_block(self.part_lba + block as u64, buf)
+        if block as usize >= self.part_blocks {
+            return Err(());
+        }
+        self.host.read_block(self.part_lba + block as u64, buf)
+    }
+
+    pub fn write_block(&mut self, block: u32, buf: &[u8]) -> Result<(), ()> {
+        if block as usize >= self.part_blocks {
+            return Err(());
+        }
+        self.host.write_block(self.part_lba + block as u64, buf)
+    }
+
+    pub fn flush(&mut self) -> Result<(), ()> {
+        self.host.flush()
+    }
+
+    pub fn is_write_protected(&self) -> bool {
+        self.host.is_write_protected()
     }
 
     pub fn capacity(&self) -> u64 {

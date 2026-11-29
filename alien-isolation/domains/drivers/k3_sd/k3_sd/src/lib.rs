@@ -7,12 +7,7 @@ extern crate alloc;
 use alloc::boxed::Box;
 use core::{fmt::Debug, ops::Range};
 
-use basic::{
-    io::SafeIORegion,
-    println,
-    sync::Mutex,
-    AlienError, AlienResult,
-};
+use basic::{io::SafeIORegion, println, sync::Mutex, AlienError, AlienResult};
 use interface::{define_unwind_for_BlkDeviceDomain, Basic, BlkDeviceDomain, DeviceBase};
 use shared_heap::DVec;
 
@@ -74,15 +69,40 @@ impl BlkDeviceDomain for K3SdDomain {
         Ok(data)
     }
 
+    #[cfg(feature = "write")]
+    fn write_block(&self, block: u32, data: &DVec<u8>) -> AlienResult<usize> {
+        let mut guard = self.sd.lock();
+        let Some(device) = guard.as_mut() else {
+            return Err(AlienError::EIO);
+        };
+        if device.is_write_protected() {
+            return Err(AlienError::EROFS);
+        }
+        device
+            .write_block(block, data.as_slice())
+            .map_err(|_| AlienError::EIO)?;
+        Ok(data.len())
+    }
+
+    #[cfg(not(feature = "write"))]
     fn write_block(&self, _block: u32, _data: &DVec<u8>) -> AlienResult<usize> {
         Err(AlienError::EROFS)
     }
 
     fn get_capacity(&self) -> AlienResult<u64> {
-        Ok(self.sd.lock().as_ref().map(|device| device.capacity()).unwrap_or(0))
+        Ok(self
+            .sd
+            .lock()
+            .as_ref()
+            .map(|device| device.capacity())
+            .unwrap_or(0))
     }
 
     fn flush(&self) -> AlienResult<()> {
+        let mut guard = self.sd.lock();
+        if let Some(device) = guard.as_mut() {
+            device.flush().map_err(|_| AlienError::EIO)?;
+        }
         Ok(())
     }
 }

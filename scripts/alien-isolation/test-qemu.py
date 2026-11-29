@@ -58,6 +58,8 @@ class Scenario:
     # Domain panics are expected when the block domain is built with fault
     # injection; only a kernel panic still fails the scenario.
     allow_domain_panic: bool = False
+    # Optional (name, contents) checked on the host FAT image after QEMU exits.
+    disk_file: tuple[str, str] | None = None
 
     @property
     def title(self) -> str:
@@ -65,6 +67,8 @@ class Scenario:
             kind = "blk-crash"
         elif self.disk_load:
             kind = "disk-load"
+        elif self.disk_file is not None:
+            kind = "fat-write"
         else:
             kind = "shell"
         return f"{self.name} (smp={self.smp}, {kind})"
@@ -77,6 +81,21 @@ SCENARIOS = {
     "smp-4": Scenario("smp-4", 4, marker="M1_SMP4_OK"),
     "smp-8": Scenario("smp-8", 8, marker="M1_SMP8_OK"),
     "disk-load": Scenario("disk-load", 2, disk_load=True, marker="M1_DISK_OK"),
+    # Create a file through the FAT mount, close it (which flushes the block
+    # cache), then read it back. The host checks the FAT image after QEMU exits.
+    "fat-write": Scenario(
+        "fat-write",
+        2,
+        marker="M7_FAT_OK",
+        commands=(
+            (
+                "echo QEMU_FAT_OK > /tests/wtest.txt; "
+                "read line < /tests/wtest.txt; echo GOT:$line",
+                r"(?m)^GOT:QEMU_FAT_OK\s*$",
+            ),
+        ),
+        disk_file=("wtest.txt", "QEMU_FAT_OK"),
+    ),
     # The virtio block domain is built with `crash`: the first block read
     # panics, the TCB counts the panic, and shadow_blk catches DOMAINCRASH
     # and rereads. Reading hello.txt after boot proves the retry worked.
@@ -111,6 +130,7 @@ ALIASES = {
         "smp-4",
         "smp-8",
         "disk-load",
+        "fat-write",
         "blk-crash",
         "block-swap",
     ],
@@ -208,6 +228,23 @@ def wait_for_shell(session: QemuSession, timeout: float) -> None:
             time.sleep(0.5)
 
 
+def verify_disk_file(out: Path, spec: tuple[str, str]) -> None:
+    """Check a file that the guest wrote to the FAT image on the host."""
+    name, expected = spec
+    image = out / "sdcard.img"
+    result = subprocess.run(
+        ["mtype", "-i", str(image), f"::/{name}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"mtype failed for {name}: {result.stderr.strip()}")
+    actual = result.stdout.strip()
+    if actual != expected:
+        raise RuntimeError(f"{name}: expected {expected!r}, got {actual!r}")
+
+
 def build_image(smp: int, log_level: str, crash: bool = False) -> None:
     command = [
         str(BUILD),
@@ -293,6 +330,8 @@ def run_scenario(
         except Exception:
             session.save_log(log_path, header + "result: FAIL\n\n")
             raise
+    if scenario.disk_file is not None:
+        verify_disk_file(out, scenario.disk_file)
 
 
 def main() -> int:

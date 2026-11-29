@@ -8,7 +8,7 @@ use core::{cmp::min, fmt::Debug, num::NonZeroUsize};
 use basic::{
     config::FRAME_SIZE,
     sync::{Mutex, Once, OnceGet},
-    AlienResult,
+    AlienError, AlienResult,
 };
 use interface::{
     define_unwind_for_CacheBlkDeviceDomain, Basic, CacheBlkDeviceDomain, DeviceBase, DomainType,
@@ -77,31 +77,74 @@ impl GenericBlockDevice {
         }
     }
 
-    fn check(&self, page_id: usize) {
+    fn mark_dirty(&self, page_id: usize) {
+        let mut dirty = self.dirty.lock();
+        if !dirty.contains(&page_id) {
+            dirty.push(page_id);
+        }
+    }
+
+    fn clear_dirty(&self, page_id: usize) {
+        self.dirty.lock().retain(|&id| id != page_id);
+    }
+
+    fn is_dirty(&self, page_id: usize) -> bool {
+        self.dirty.lock().iter().any(|&id| id == page_id)
+    }
+
+    fn check_range(&self, offset: u64, len: usize) -> AlienResult<()> {
+        let capacity = self.blk.get_must().get_capacity()?;
+        let end = offset.checked_add(len as u64).ok_or(AlienError::EINVAL)?;
+        if end > capacity.saturating_mul(512) {
+            return Err(AlienError::EINVAL);
+        }
+        Ok(())
+    }
+
+    fn write_page(&self, page_id: usize, page: &PageCache) -> AlienResult<()> {
+        let device = self.blk.get_must();
+        let start_block = page_id * FRAME_SIZE / 512;
+        let end_block = start_block + FRAME_SIZE / 512;
+        for i in start_block..end_block {
+            let tmp_buf = page.get(i - start_block);
+            device.write_block(i as u32, tmp_buf)?;
+        }
+        Ok(())
+    }
+
+    fn check(&self, page_id: usize) -> AlienResult<()> {
         let mut cache_lock = self.cache.lock();
-        if !cache_lock.contains(&page_id) {
-            let device = self.blk.get_must();
-            // todo!(change interface)
-            let start_block = page_id * FRAME_SIZE / 512;
-            let end_block = start_block + FRAME_SIZE / 512;
-            let mut cache = Vec::with_capacity(4);
-            for i in start_block..end_block {
-                let cache_slice = DVec::new_uninit(512);
-                let cache_slice = device.read_block(i as u32, cache_slice).unwrap();
-                cache.push(cache_slice);
-            }
-            let cache = PageCache(cache);
-            let old_cache = cache_lock.push(page_id, cache);
-            if let Some((id, old_cache)) = old_cache {
-                let start_block = id * FRAME_SIZE / 512;
-                let end_block = start_block + FRAME_SIZE / 512;
-                for i in start_block..end_block {
-                    let tmp_buf = old_cache.get(i - start_block);
-                    device.write_block(i as u32, tmp_buf).unwrap();
-                    self.dirty.lock().retain(|&x| x != id);
+        if cache_lock.contains(&page_id) {
+            return Ok(());
+        }
+
+        let device = self.blk.get_must();
+        // todo!(change interface)
+        let start_block = page_id * FRAME_SIZE / 512;
+        let end_block = start_block + FRAME_SIZE / 512;
+        let mut cache = Vec::with_capacity(end_block - start_block);
+        for i in start_block..end_block {
+            let cache_slice = DVec::new_uninit(512);
+            let cache_slice = device.read_block(i as u32, cache_slice)?;
+            cache.push(cache_slice);
+        }
+
+        if cache_lock.len() == cache_lock.cap().get() {
+            if let Some((victim, _)) = cache_lock.peek_lru() {
+                let victim = *victim;
+                if self.is_dirty(victim) {
+                    {
+                        let old_cache = cache_lock.get(&victim).unwrap();
+                        self.write_page(victim, old_cache)?;
+                    }
+                    self.clear_dirty(victim);
                 }
+                cache_lock.pop_lru();
             }
         }
+
+        cache_lock.push(page_id, PageCache(cache));
+        Ok(())
     }
 }
 
@@ -142,9 +185,9 @@ impl CacheBlkDeviceDomain for GenericBlockDevice {
         let len = buf.len();
         let mut count = 0;
         while count < len {
-            self.check(page_id);
+            self.check(page_id)?;
             let mut cache_lock = self.cache.lock();
-            let cache = cache_lock.get(&page_id).unwrap();
+            let cache = cache_lock.get(&page_id).ok_or(AlienError::EIO)?;
             let copy_len = min(FRAME_SIZE - offset, len - count);
             cache.copy_to(offset, &mut buf.as_mut_slice()[count..count + copy_len]);
             count += copy_len;
@@ -155,16 +198,20 @@ impl CacheBlkDeviceDomain for GenericBlockDevice {
     }
 
     fn write(&self, offset: u64, buf: &DVec<u8>) -> AlienResult<usize> {
+        self.check_range(offset, buf.len())?;
         let mut page_id = offset as usize / FRAME_SIZE;
         let mut offset = offset as usize % FRAME_SIZE;
         let len = buf.len();
         let mut count = 0;
         while count < len {
-            self.check(page_id);
-            let mut cache_lock = self.cache.lock();
-            let cache = cache_lock.get_mut(&page_id).unwrap();
+            self.check(page_id)?;
             let copy_len = min(FRAME_SIZE - offset, len - count);
-            cache.copy_from(offset, &buf.as_slice()[count..count + copy_len]);
+            {
+                let mut cache_lock = self.cache.lock();
+                let cache = cache_lock.get_mut(&page_id).ok_or(AlienError::EIO)?;
+                cache.copy_from(offset, &buf.as_slice()[count..count + copy_len]);
+            }
+            self.mark_dirty(page_id);
             count += copy_len;
             offset = (offset + copy_len) % FRAME_SIZE;
             page_id += 1;
@@ -177,7 +224,20 @@ impl CacheBlkDeviceDomain for GenericBlockDevice {
     }
 
     fn flush(&self) -> AlienResult<()> {
-        Ok(())
+        let dirty_pages = {
+            let dirty = self.dirty.lock();
+            dirty.as_slice().to_vec()
+        };
+        for page_id in dirty_pages {
+            {
+                let mut cache_lock = self.cache.lock();
+                if let Some(page) = cache_lock.get(&page_id) {
+                    self.write_page(page_id, page)?;
+                }
+            }
+            self.clear_dirty(page_id);
+        }
+        self.blk.get_must().flush()
     }
 }
 

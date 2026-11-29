@@ -9,7 +9,7 @@
 #   --disk         also build a FAT32 NVMe test image (shell mode)
 #
 # Environment variables are also accepted: K3_SMP, K3_MODE, OUT_DIR,
-# ALIEN_DIR, KERNEL_BASE, K3_DISK, K3_PCIE_PROBE, K3_PCIE_INIT.
+# ALIEN_DIR, KERNEL_BASE, K3_DISK, K3_SD_WRITE, K3_PCIE_PROBE, K3_PCIE_INIT.
 #
 # diag:  TCB only, no domains, no userspace. Outputs K3_BOOT_OK.
 # shell: builds K3 domains, user init and bash, and boots to an interactive
@@ -27,6 +27,7 @@ K3_SMP=${K3_SMP:-1}
 K3_MODE=${K3_MODE:-diag}
 KERNEL_BASE=${KERNEL_BASE:-0x102200000}
 K3_DISK=${K3_DISK:-0}
+K3_SD_WRITE=${K3_SD_WRITE:-0}
 K3_PCIE_PROBE=${K3_PCIE_PROBE:-0}
 K3_PCIE_INIT=${K3_PCIE_INIT:-0}
 OUT_DIR=${OUT_DIR:-}
@@ -76,6 +77,17 @@ case "$K3_MODE" in
         exit 2
         ;;
 esac
+case "$K3_SD_WRITE" in
+    0|1) ;;
+    *)
+        echo "K3_SD_WRITE must be 0 or 1: $K3_SD_WRITE" >&2
+        exit 2
+        ;;
+esac
+if [ "$K3_SD_WRITE" = "1" ] && [ "$K3_MODE" != "shell" ]; then
+    echo "K3_SD_WRITE requires --mode shell" >&2
+    exit 2
+fi
 if [ ! -d "$ALIEN_DIR" ]; then
     echo "Alien isolation source not found: $ALIEN_DIR" >&2
     exit 2
@@ -118,10 +130,15 @@ if [ "$K3_MODE" = "shell" ]; then
         fi
     done
     rm -rf "$OUT_DIR/domains"
+    DOMAIN_FEATURES=()
+    if [ "$K3_SD_WRITE" = "1" ]; then
+        DOMAIN_FEATURES+=(--features k3_sd=write)
+    fi
     (
         cd "$ALIEN_DIR/domains"
         PLATFORM=k3 CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback \
-            LOG=WARN cargo domain build-all -l WARN -o "$OUT_DIR/domains"
+            LOG=WARN cargo domain build-all -l WARN -o "$OUT_DIR/domains" \
+            "${DOMAIN_FEATURES[@]}"
     ) > "$OUT_DIR/domains.log" 2>&1
     python3 - "$ALIEN_DIR" "$OUT_DIR" <<'PY'
 import pathlib
@@ -279,6 +296,7 @@ PLATFORM=k3
 MODE=$K3_MODE
 SMP=$K3_SMP
 DISK=$K3_DISK
+SD_WRITE=$K3_SD_WRITE
 PCIE_PROBE=$K3_PCIE_PROBE
 PCIE_INIT=$K3_PCIE_INIT
 KERNEL_BASE=$KERNEL_BASE

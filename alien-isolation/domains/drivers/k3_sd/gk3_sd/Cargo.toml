@@ -15,3 +15,4 @@ k3_sd = { path = "../k3_sd" }
 [features]
 default = ["rust-unwind"]
 rust-unwind = []
+write = ["k3_sd/write"]

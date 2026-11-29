@@ -159,6 +159,13 @@ impl VfsDomain for VfsDomainImpl {
         Ok(id)
     }
     fn vfs_close(&self, inode: InodeID) -> AlienResult<()> {
+        if let Some(file) = get_file(inode) {
+            if file.is_writable() {
+                if let Err(error) = file.flush() {
+                    debug!("vfs_close: flush failed: {:?}", error);
+                }
+            }
+        }
         remove_file(inode);
         Ok(())
     }
