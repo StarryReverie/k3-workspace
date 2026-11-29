@@ -4,7 +4,7 @@
 适用系统：AlienOS `isolation` 的 K3 诊断内核
 适用工具：`ostool`、U-Boot 2022.10、TFTP
 记录时间：2026-11-22
-相关文档：[`../setup/k3-platform.md`](../setup/k3-platform.md)、[`k3-qemu.md`](k3-qemu.md)
+相关文档：[`../setup/k3-platform.md`](../setup/k3-platform.md)、[`k3-qemu.md`](k3-qemu.md)、[`k3-board-suite.md`](k3-board-suite.md)
 
 本文记录 K3 诊断镜像在真实开发板上的 FIT 加载、内存布局与 1/2/8 核启动。
 诊断镜像不启动域，验证范围到可信基与从 hart 启动为止。
