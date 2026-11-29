@@ -156,7 +156,9 @@ nix develop -c cargo test -p pci-core
 
 详见 [`../testing/pcie-core.md`](../testing/pcie-core.md)。
 
-## 下一步
+## 下一步（暂缓）
+
+以下步骤依赖可用链路与 NVMe 板卡，当前按决定暂缓：
 
 1. 在装有 NVMe 的板卡上确认 `Link up`。
 2. 核对 BAR 分配与 iATU Outbound 1 的实际读写。

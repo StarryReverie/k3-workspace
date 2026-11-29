@@ -6,9 +6,9 @@
 相关文档：[`k3-pcie.md`](k3-pcie.md)、[`k3-pcie-recon.md`](k3-pcie-recon.md)、
 [`../testing/pcie-core.md`](../testing/pcie-core.md)
 
-本文记录 M5B-1 的第一阶段：用公开的 SpacemiT 内核作为参考，配合板端
-只读寄存器探针，确定 Port4（`pcie@81000000`）自主初始化所需的寄存器与
-依赖项。本文不包含任何寄存器写入。
+本文记录 M5B-1 的准备与 PHY 阶段：用公开的 SpacemiT 内核作为参考，配合
+板端只读寄存器探针，确定 Port4（`pcie@81000000`）自主初始化所需的寄存器与
+依赖项。3.3 节之前为只读取证，3.3 节之后包含受控的 Port4 寄存器写入实验。
 
 ## 1. 参考实现
 
@@ -190,14 +190,15 @@ K3 init: Port4 PHY done, pll_ready=true elapsed_ticks=185357
 
 ## 4. 与参考驱动的对应
 
-`pcie-spacemit-k1.c` 的 K3 分支顺序：
+板端 `pcie-spacemit.c` 的 probe 顺序如下；公开 `wip/k3-pcie` 分支的
+`pcie-spacemit-k1.c` 顺序相近，但寄存器偏移与 PHY 实现应以板端为准：
 
 ```text
 clear LTSSM_EN
 APMU soft reset (2ms)
 enable clocks / deassert resets
 set AUX_PWR_DET, clear APP_HOLD_PHY_RST
-PHY init + rcal
+PHY init + rcal（板端为 spacemit_pcie_phy.c）
 assert PERST# 100ms, RC mode, release PERST#
 GEN3 EQ、vendor/device ID、关 ASPM L1
 set LTSSM_EN，轮询 link status
@@ -207,11 +208,15 @@ set LTSSM_EN，轮询 link status
 bit9，与 Port0/Port4 的实测值一致：Port0 的 bit6/9 为 1、bit30 为 0；
 Port4 的 bit30 为 1、bit6 为 0。
 
-## 5. 下一步
+PHY 部分必须使用板端的 `spacemit_pcie_phy.c`。此前参考的
+`phy-k3-common.c` 对应另一种绑定，序列不完整，实测 PLL 不锁定。
+
+## 5. 暂缓项与后续入口
 
 1. 已完成：Port4 时钟、DBI/PHY 可访问性、PHY 初始化与 PLL 锁定。
-2. 下一步做链路训练：`phy_ahb` 软复位、清 LTSSM、PERST# 低/高时序、
-   `LTSSM_EN`，然后轮询 `phy_ahb+0x4` 的 bit1 与 bit12。
+2. 链路训练（`phy_ahb` 软复位、清 LTSSM、PERST# 低/高时序、`LTSSM_EN`，
+   以及轮询 `phy_ahb+0x4` 的 bit1 与 bit12）已完成方案设计，当前暂缓，
+   待重新确认后继续。
 3. 若链路 up，再映射 Port4 配置窗口（`0x12c0000000`），用 iATU 读
    `01:00.0` 的 vendor/device。
 4. 全过程放在专用 `k3-pcie-probe` 镜像中，默认启动路径不变。

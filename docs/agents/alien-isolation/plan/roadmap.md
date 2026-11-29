@@ -77,12 +77,13 @@ QEMU 新增两个隔离性场景：`blk-crash` 让块域在首次读块时 panic
 [`../testing/domain-recovery.md`](../testing/domain-recovery.md)，全矩阵见
 [`../testing/full-matrix.md`](../testing/full-matrix.md)。
 
-M5B/M5C 仍等待带盘板卡；M6 中依赖板端的部分只做了 2/8 核启动与 SD 读取
-回归。
+M5B/M5C 的真实硬件验收已暂缓：当前板卡没有可被 Linux 发现的 NVMe，需要
+换板；M6 中依赖板端的部分只做了 2/8 核启动与 SD 读取回归。
 
-M5B-1（K3 PCIe 自主初始化）完成了准备阶段：从 SpacemiT 公开内核的
-`wip/k3-pcie` 分支取得初始化顺序，导出控制 DTB 的四个 PCIe 端点，并用
-只读探针 `k3-pcie-probe` 实测 APMU、Port0 PHY 与 rcal 寄存器。结论是
+M5B-1（K3 PCIe 自主初始化）完成了准备与 PHY 阶段：先参考 SpacemiT 公开
+内核的 `wip/k3-pcie` 分支，后改用板端 `spacemit-com/linux-6.18` 的实现；
+导出控制 DTB 的四个 PCIe 端点，并用只读探针 `k3-pcie-probe` 实测 APMU、
+Port0 PHY 与 rcal 寄存器。结论是
 Port4 的 DBI/PHY 在时钟关闭时会挂死总线，且其 app 块低 3 位为 0、bit30
 仍保持 PHY 复位；Port0/Port3 的对应位为 1。单步写入确认了 bit0–2 是
 DBI 时钟门控，置位后 DBI 可读。随后按板端 `spacemit_pcie_phy.c` 完成
@@ -92,6 +93,17 @@ Port4 PHY 初始化：清除 bit30、写 PHY 内部时钟、配置 PLL 与 lane�
 
 链路训练（SOFT_RESET、PERST# 时序、LTSSM_EN 与配置空间读取）已完成方案
 设计，但按当前决定暂停，待确认后继续。
+
+## 暂缓项
+
+以下工作不阻塞当前里程碑，按决定暂缓：
+
+| 项目 | 状态 | 重新开始的条件 |
+|---|---|---|
+| Port4 链路训练 | 方案已设计，未执行 | 明确要继续做 PCIe 硬件实验 |
+| Port4 配置空间读取 | 依赖链路 | 链路 up 后映射 `0x12c0000000` |
+| M5B/M5C 真实 NVMe 验收 | 等待硬件 | 换到 Linux 能发现 NVMe 的板卡 |
+| RTL8852 WiFi 驱动 | 未列入范围 | 有无线网络需求时单独立项 |
 
 ## 与旧计划的对应
 
@@ -115,13 +127,20 @@ Port4 PHY 初始化：清除 bit30、写 PHY 内部时钟、配置 PLL 与 lane�
 
 ## 下一步
 
-当前板卡经 Linux 确认没有 NVMe，M5B/M5C 的硬件验收需要换板：
+NVMe 与 PCIe 硬件验收暂缓后，当前可推进的工作不依赖带盘板卡：
+
+1. 保持 QEMU 7 场景、K3 6 场景与 `pci-core` 单元测试通过。
+2. 增加板端可重复回归：1/2/8 核 shell、SD 挂载与 PCIe 降级，并对已知
+   会话抖动重试。
+3. 验证块域反复热替换的资源回收；必要时扩展 `sys_reload_domain`。
+4. 把域集合从 `cfg` 静态列表改为平台清单。
+5. 视需要补充 SD/FAT 写、以太网、16 核支持或 CI。
+
+以下硬件工作等重新确认后再做：
 
 1. 换到确实装有 NVMe 的板卡（优先 BananaPi BPI-SM10），先正常启动 Linux。
 2. 确认 `dmesg` 出现 class `0x010802` 设备与 `nvme` 日志。
 3. 再跑 Alien 只读取证；出现 `Link up` 后验证 iATU/BAR 映射。
 4. 复用现有 `nvme` 域完成 Identify、分区与 `/mnt` 挂载。
-5. 保留 SDHCI 与 virtio 回退，补 QEMU 1/2/8 核与板端回归。
 
-换板之前只需维护现有 QEMU 场景、`pci-core` 单元测试与文档；M6 的离硬件
-部分已完成，见 [`../testing/full-matrix.md`](../testing/full-matrix.md)。
+M6 的离硬件部分已完成，见 [`../testing/full-matrix.md`](../testing/full-matrix.md)。

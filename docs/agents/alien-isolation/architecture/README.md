@@ -242,6 +242,10 @@ BAR 与 iATU Outbound 映射。
 | M3 中断与控制台 | 完成：AIA 初始化、UART IRQ 与中断驱动 shell；板端 2/8 核通过 |
 | M4 存储 | 完成：SDHCI 只读块设备域；FAT 挂载 `/mnt`；板端 2/8 核读取文件 |
 | M5A QEMU NVMe | 完成：ECAM 枚举、BAR 分配、NVMe 域与 1/2/8 核回归 |
-| M5B K3 链路 | TCB 路径完成：DTB 解析、条件映射、iATU 与 Link down 降级；链路待硬件确认 |
-| M5C K3 NVMe | 复用 NVMe 域，Identify、分区与挂载；待 M5B 链路可用 |
+| M5B K3 链路 | TCB 路径完成；Port4 时钟、DBI/PHY 与 PHY 初始化完成，PLL 已锁定；链路训练暂缓 |
+| M5C K3 NVMe | 暂缓：复用 NVMe 域完成 Identify、分区与挂载；需 NVMe 板卡与链路训练 |
 | M6 收尾 | 域集合的平台化；K3 上完整 shell 与多核回归 |
+
+K3 的 PCIe 硬件验收（链路训练、配置空间读取与 NVMe）已按当前决定暂缓。
+Port4 的寄存器取证、时钟门控与 PHY 初始化已完成，结果见
+[`../setup/k3-pcie-selfinit.md`](../setup/k3-pcie-selfinit.md)。

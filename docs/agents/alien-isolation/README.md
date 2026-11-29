@@ -20,7 +20,11 @@
 | K3 PCIe 链路 | Linux 侧确认：Port4 为 RTL8852 WiFi，Port0（x4 M.2）Link down，未发现 NVMe |
 | K3 PCIe TCB 路径 | 完成，DTB 解析、条件映射、iATU 与 Link down 降级；板端 SD 回退正常 |
 | 域崩溃恢复与热替换 | 完成，QEMU `blk-crash` 与 `block-swap` 场景；不支持的替换返回错误 |
-| K3 PCIe 自主初始化 | 准备阶段完成：寄存器取证、只读探针、门控挂死结论；待最小写入实验 |
+| K3 PCIe 自主初始化 | PHY 阶段完成：寄存器取证、时钟门控、PHY 初始化与 PLL 锁定；链路训练暂缓 |
+
+K3 PCIe 的链路训练与真实 NVMe 验收按当前决定暂缓。已完成部分包括 Port4
+的时钟门控、DBI/PHY 访问与 PHY 初始化，记录见
+[`setup/k3-pcie-selfinit.md`](setup/k3-pcie-selfinit.md)。
 
 ## 固定信息
 
@@ -52,7 +56,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`setup/qemu-nvme.md`](setup/qemu-nvme.md) | QEMU ECAM 枚举、BAR 分配与 NVMe 域 |
 | [`setup/k3-pcie-recon.md`](setup/k3-pcie-recon.md) | K3 PCIe 端口、APMU/PHY 与链路取证 |
 | [`setup/k3-pcie.md`](setup/k3-pcie.md) | K3 PCIe TCB 路径、iATU 与降级 |
-| [`setup/k3-pcie-selfinit.md`](setup/k3-pcie-selfinit.md) | K3 PCIe 自主初始化：寄存器取证与只读探针 |
+| [`setup/k3-pcie-selfinit.md`](setup/k3-pcie-selfinit.md) | K3 PCIe 自主初始化：寄存器取证、探针与 PHY 初始化 |
 | [`testing/qemu-matrix.md`](testing/qemu-matrix.md) | 1/2/4/8 核回归、磁盘域动态装载与日志稳定性 |
 | [`testing/k3-qemu.md`](testing/k3-qemu.md) | K3 诊断内核的高地址 QEMU 回归 |
 | [`testing/k3-board.md`](testing/k3-board.md) | K3 诊断内核的真实板卡启动 |
