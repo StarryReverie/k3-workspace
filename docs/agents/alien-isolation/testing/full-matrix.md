@@ -128,3 +128,20 @@ QEMU `fat-write` 会在 QEMU 退出后由主机检查 `sdcard.img` 中的
 shell、SD 读取、PCIe 降级与可选写；本次 `diag-2`、`shell-8`、
 `storage-read`、`pcie-fallback`、`storage-write` 均通过，已知会话抖动由
 脚本重试。记录见 [`k3-board-suite.md`](k3-board-suite.md)。
+
+## 7. M7-0 AI 核心诊断
+
+2026-11-30 增加 `K3_SMP=16` 诊断路径，确认 A100 可以被 AlienOS 启动：
+
+| 项目 | 结果 |
+|---|---|
+| 板端 `ai-16` | 通过；hart 8–15 输出 `class=A100 vlenb=128`，`K3_SMP_READY=16` |
+| 板端 `diag-2` | 通过 |
+| 板端 `shell-2` | 通过 |
+| 板端 `storage-read` | 通过 |
+| QEMU K3 `k3-1/2/8` | 3/3 |
+| QEMU 基线 8 场景 | 8/8 |
+| K3 shell QEMU `1/2/8` | 3/3 |
+
+X100 的 `vlenb` 为 32，A100 为 128。记录与命令见
+[`k3-ai-cores.md`](k3-ai-cores.md)。

@@ -56,6 +56,108 @@ impl Debug for MachineInfo {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CpuClass {
+    X100,
+    A100,
+    Unknown,
+}
+
+/// Hart classes and masks derived from the control device tree.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CpuTopology {
+    /// CPUs present in the device tree, regardless of `CPU_NUM`.
+    pub present_mask: usize,
+    /// CPUs whose `riscv,isa` advertises the V extension.
+    pub vector_mask: usize,
+    pub x100_mask: usize,
+    pub a100_mask: usize,
+}
+
+impl CpuTopology {
+    /// CPUs that this build is allowed to start.
+    pub fn online_mask(&self) -> usize {
+        let mask = if config::CPU_NUM >= usize::BITS as usize {
+            usize::MAX
+        } else {
+            (1usize << config::CPU_NUM) - 1
+        };
+        self.present_mask & mask
+    }
+
+    pub fn class(&self, hart: usize) -> CpuClass {
+        let bit = 1usize << hart;
+        if self.a100_mask & bit != 0 {
+            CpuClass::A100
+        } else if self.x100_mask & bit != 0 {
+            CpuClass::X100
+        } else {
+            CpuClass::Unknown
+        }
+    }
+
+    pub fn has_vector(&self, hart: usize) -> bool {
+        self.vector_mask & (1usize << hart) != 0
+    }
+}
+
+/// Parse CPU nodes and classify them as X100 or A100.
+///
+/// The board control DTB describes A100 nodes without a vendor `compatible`
+/// string, so classification also looks at `riscv,isa`: X100 advertises H,
+/// A100 does not. `allow_a100` must only be set on a real K3 board, otherwise
+/// a QEMU CPU without H would be misclassified.
+pub fn cpu_topology_from_dtb(ptr: usize, allow_a100: bool) -> CpuTopology {
+    let mut topology = CpuTopology::default();
+    let Ok(fdt) = (unsafe { Fdt::from_ptr(ptr as *const u8) }) else {
+        return topology;
+    };
+
+    for cpu in fdt.cpus() {
+        let hart = cpu.ids().first();
+        if hart >= config::MAX_CPU_NUM {
+            continue;
+        }
+        if matches!(
+            cpu.property("status").and_then(|p| p.as_str()),
+            Some("disabled")
+        ) {
+            continue;
+        }
+
+        let bit = 1usize << hart;
+        topology.present_mask |= bit;
+
+        let isa = cpu
+            .property("riscv,isa")
+            .and_then(|p| p.as_str())
+            .unwrap_or("");
+        if isa.contains('v') {
+            topology.vector_mask |= bit;
+        }
+
+        let ai_property = cpu
+            .property("cpu-ai")
+            .and_then(|p| p.as_str())
+            .map(|value| value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let ai_compatible = cpu
+            .property("compatible")
+            .map(|p| p.value.windows(13).any(|w| w == b"spacemit,a100"))
+            .unwrap_or(false);
+        let is_a100 = allow_a100
+            && (ai_property || ai_compatible || (isa.contains('v') && !isa.contains('h')));
+
+        if is_a100 {
+            topology.a100_mask |= bit;
+        } else {
+            topology.x100_mask |= bit;
+        }
+    }
+
+    topology
+}
+
 /// Get machine information from a device-tree
 pub fn machine_info_from_dtb(ptr: usize) -> MachineInfo {
     let fdt = unsafe { Fdt::from_ptr(ptr as *const u8).unwrap() };

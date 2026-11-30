@@ -150,6 +150,9 @@ def run_scenario(
             expected.discard(boot_hart)
             for hart in sorted(expected):
                 session.wait_for(rf"hart {hart} start\.\.\.", args.timeout)
+            session.wait_for(
+                rf"K3_SMP_READY={scenario.smp}\b", args.timeout
+            )
             text = session.text()
             for failure in ("Kernel panic", "panicked at"):
                 if failure in text:

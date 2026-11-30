@@ -8,6 +8,7 @@ Scenarios:
     shell-1     shell image, one hart
     shell-2     shell image, two harts
     shell-8     shell image, eight harts
+    ai-16       diagnostic image, 16 harts including the A100 cores
     storage-read    read /mnt/HELLO.TXT through the SD/FAT stack
     pcie-fallback   require Link down handling and the SD fallback
     storage-write   write, reconnect, verify and remove a test file
@@ -158,6 +159,24 @@ SCENARIOS["pcie-fallback"] = Scenario(
                 r"fatfs mount success",
                 r"K3_PCIE_DONE",
             ),
+        ),
+    ),
+)
+
+SCENARIOS["ai-16"] = Scenario(
+    name="ai-16",
+    description="diagnostic image, 16 harts including the A100 cores",
+    build=BuildSpec("diag", 16),
+    phases=(
+        Phase(
+            "boot",
+            "K3_SMP_READY=16",
+            required=(
+                r"class=A100",
+                r"vlenb=128",
+            ),
+            boot_timeout=240,
+            timeout=900,
         ),
     ),
 )

@@ -45,8 +45,9 @@ pub const IS_K3: bool = cfg!(k3);
 
 /// 域侧按 hart 编号索引的数组容量。
 ///
-/// 域产物与具体启动核数解耦，只保证容量覆盖 K3 的 8 个 hart。
-pub const MAX_CPU_NUM: usize = 8;
+/// 域产物与具体启动核数解耦，容量覆盖 K3 的全部 16 个 hart：
+/// X100 的 0–7 与 A100 的 8–15。
+pub const MAX_CPU_NUM: usize = 16;
 
 const HEAP_SIZE: usize = 0x400_0000;
 pub const KERNEL_HEAP_SIZE: usize = HEAP_SIZE;

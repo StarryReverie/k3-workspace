@@ -21,6 +21,7 @@ SD/FAT 读取、PCIe 降级与可选写测试固化成可重复场景。脚本�
 | `shell-1` | shell smp=1 | `Alien:/#` 提示符 |
 | `shell-2` | shell smp=2 | `Alien:/#` 提示符 |
 | `shell-8` | shell smp=8 | `Alien:/#` 提示符 |
+| `ai-16` | diag smp=16 | 16 hart 启动，A100 分类与 `vlenb` |
 | `storage-read` | shell smp=2 | 通过 SD/FAT 读取 `/mnt/HELLO.TXT` |
 | `pcie-fallback` | shell smp=2 | Port0 Link down、跳过 NVMe、SD 回退 |
 | `storage-write` | shell smp=2，写 feature | 写入、重连后读取、`fatrm` 删除 |
@@ -38,6 +39,9 @@ nix develop
 
 # 构建并运行诊断与 shell
 ./scripts/alien-isolation/test-k3-board.py --build diag-2 shell-2
+
+# 16 hart 诊断，包含 A100
+./scripts/alien-isolation/test-k3-board.py --build ai-16
 
 # 使用已有镜像跑完整只读套件
 ./scripts/alien-isolation/test-k3-board.py --no-build all
@@ -104,11 +108,12 @@ U-Boot `fatrm`。长命令行在串口行编辑下可能出现字符损坏，因
 
 ## 已执行结果
 
-2026-11-29 在 BananaPi BPI-SM10 上执行：
+2026-11-29 至 2026-11-30 在 BananaPi BPI-SM10 上执行：
 
 | 场景 | 结果 | 说明 |
 |---|---|---|
 | `diag-2` | 通过 | `--build` 构建后启动到 `K3_BOOT_OK` |
+| `ai-16` | 通过 | 16 hart 启动，A100 输出 `vlenb=128`，`K3_SMP_READY=16` |
 | `shell-8` | 通过 | 首次遇到瞬时错误，第二次通过 |
 | `storage-read` | 通过 | 读取 `HELLO.TXT`，后续复跑有一次重试 |
 | `pcie-fallback` | 通过 | 首次 `CMD8`/`EQOS`/WebSocket 重置，第二次通过 |

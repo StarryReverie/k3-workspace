@@ -1,12 +1,13 @@
 # K3 AI 核心适配规划
 
 日期：2026-11-30
-状态：规划，待确认
+状态：M7-0 已完成，M7-1 待开始
 范围：把 SpacemiT K3 的 8 个 A100 核纳入 AlienOS `isolation`，先做到可启动、
 可识别、可绑定、可运行标准 RVV；IME2、TCM 与 60 TOPS 单独列项
 
 相关文档：[`roadmap.md`](roadmap.md)、[`../setup/k3-platform.md`](../setup/k3-platform.md)、
-[`../testing/k3-board-suite.md`](../testing/k3-board-suite.md)
+[`../testing/k3-board-suite.md`](../testing/k3-board-suite.md)、
+[`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md)
 
 ## 1. 结论
 
@@ -20,15 +21,16 @@ A100 不是通过 MMIO 提交任务的加速器，而是可以直接运行 RISC-
 
 本文把这一阶段暂称 M7，分为：
 
-| 阶段 | 目标 | 工作量 |
-|---|---|---|
-| M7-0 | 16 hart 诊断启动，确认 A100 可被 AlienOS 启动 | 0.5–1 天 |
-| M7-1 | 核类识别、默认掩码、AI 绑定接口 | 1–2 天 |
-| M7-2 | 向量上下文保存/恢复 | 2–4 天 |
-| M7-3 | AI 测试程序与板端回归 | 1–2 天 |
-| M7-4 | IME2、TCM、DMA 与真实 AI 运行时 | 单独立项 |
+| 阶段 | 状态 | 目标 | 工作量 |
+|---|---|---|---|
+| M7-0 | 已完成 | 16 hart 诊断启动，确认 A100 可被 AlienOS 启动 | 0.5–1 天 |
+| M7-1 | 待开始 | 核类识别、默认掩码、AI 绑定接口 | 1–2 天 |
+| M7-2 | 待开始 | 向量上下文保存/恢复 | 2–4 天 |
+| M7-3 | 待开始 | AI 测试程序与板端回归 | 1–2 天 |
+| M7-4 | 单独立项 | IME2、TCM、DMA 与真实 AI 运行时 | — |
 
-建议先完成 M7-0，确认硬件路径后再继续。
+M7-0 已确认 A100 可以通过 SBI HSM 启动，记录见
+[`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md)。下一步是 M7-1。
 
 ## 2. 硬件事实
 
@@ -168,16 +170,15 @@ DTS 中的这些标记在板端控制 DTB 里并不存在。
 
 ### 4.1 启动与容量
 
-板端固件为 U-Boot 2022.10 与 OpenSBI `k3-br-v1.0.0`。厂商 Linux 已能在该
-固件上启动 16 核，说明 SBI HSM 路径理论上支持 A100；但 AlienOS 仍需用
-诊断镜像实测，不能只根据厂商内核推断。
+板端固件为 U-Boot 2022.10 与 OpenSBI `k3-br-v1.0.0`。M7-0 已实测确认
+SBI HSM 可以启动 A100，不需要修改固件。
 
 | 位置 | 现状 | 影响 |
 |---|---|---|
-| `domain-lib/config/src/lib.rs` | `MAX_CPU_NUM = 8` | 域侧按 hart 索引的数组只覆盖 0–7 |
-| `base/platform/src/lib.rs` | `init_other_hart` 启动 `0..CPU_NUM` | 默认只启动 X100；16 核构建才会启动 A100 |
-| `base/platform/src/lib.rs` | `boot_hart` 由实际启动 hart 决定 | 如果 boot hart 落在 A100，初始化策略需要额外处理 |
-| `kernel/src/task/processor.rs` | `CPUS: [CpuLocal<Cpu>; CPU_NUM]` | `CPU_NUM = 16` 后才能容纳 A100 |
+| `domain-lib/config/src/lib.rs` | M7-0 已把 `MAX_CPU_NUM` 改为 16 | 域侧数组覆盖 hart 0–15 |
+| `base/platform/src/lib.rs` | `init_other_hart` 启动 `0..CPU_NUM` | 默认 8 核仍只启动 X100；`K3_SMP=16` 才启动 A100 |
+| `base/platform/src/lib.rs` | `boot_hart` 由实际启动 hart 决定 | 当前板端 boot hart 为 0；异常情况仍需处理 |
+| `kernel/src/task/processor.rs` | `CPUS: [CpuLocal<Cpu>; CPU_NUM]` | `CPU_NUM = 16` 后可以容纳 A100 |
 
 ### 4.2 调度掩码
 
@@ -231,6 +232,12 @@ K3_SMP=16 ./scripts/alien-isolation/build-k3.sh --mode diag --smp 16
 - 原有 8 核诊断、shell、SD 读取、PCIe 降级不回归。
 
 如果 OpenSBI 拒绝 `hart_start(8..15)`，记录 SBI 错误码并停止，不继续后续阶段。
+
+**完成情况（2026-11-30）**：板端 `ai-16` 一次通过。X100 输出
+`class=X100 vlenb=32`，A100 输出 `class=A100 vlenb=128`，最后输出
+`K3_SMP_READY=16`。QEMU 基线 8 场景、K3 高地址 QEMU 3 场景、板端
+`diag-2` 与 `shell-2` 均通过。记录见
+[`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md)。
 
 ### M7-1：核类识别与 AI 绑定
 

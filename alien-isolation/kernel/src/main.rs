@@ -52,6 +52,17 @@ fn main(hart_id: usize) {
 /// started here. M3 replaces the interrupt and console paths before domains
 /// are enabled on K3.
 #[cfg(feature = "k3-diag")]
+fn hart_class_and_vlen(hart: usize) -> (platform::CpuClass, usize) {
+    let topology = platform::cpu_topology();
+    let vlenb = if topology.has_vector(hart) {
+        platform::read_vlenb().unwrap_or(0)
+    } else {
+        0
+    };
+    (topology.class(hart), vlenb)
+}
+
+#[cfg(feature = "k3-diag")]
 fn diag_main(hart_id: usize) {
     if platform::boot_hart() == hart_id {
         println!("Boot hart {}", hart_id);
@@ -63,15 +74,41 @@ fn diag_main(hart_id: usize) {
         bus::pci::probe_k3_registers();
         #[cfg(feature = "k3-pcie-init")]
         bus::pci::init_port4_phy();
+        let (class, vlenb) = hart_class_and_vlen(hart_id);
+        println!("hart {} class={:?} vlenb={}", hart_id, class, vlenb);
         println!("K3_BOOT_OK");
         BOOT_DONE.store(true, Ordering::SeqCst);
+
+        // Wait for every hart that this build is expected to start. A short
+        // timeout keeps a failed A100 start visible instead of hanging the
+        // whole diagnostic image.
+        let expected = platform::cpu_topology().online_mask();
+        let deadline = arch::read_timer() + platform::config::CLOCK_FREQ * 5;
+        while platform::online_mask() & expected != expected {
+            if arch::read_timer() >= deadline {
+                break;
+            }
+            spin_loop();
+        }
+        let online = platform::online_mask() & expected;
+        println!("K3_SMP_READY={}", online.count_ones());
+        if online != expected {
+            println!("K3_SMP_MISSING={:#x}", expected & !online);
+        }
     } else {
         while !BOOT_DONE.load(Ordering::SeqCst) {
             spin_loop();
         }
         mem::init_memory_system(0, false);
         arch::allow_access_user_memory();
-        println!("hart {} start...", arch::hart_id());
+        let (class, vlenb) = hart_class_and_vlen(arch::hart_id());
+        println!(
+            "hart {} start... class={:?} vlenb={}",
+            arch::hart_id(),
+            class,
+            vlenb
+        );
+        platform::mark_cpu_online(arch::hart_id());
     }
     loop {
         spin_loop();

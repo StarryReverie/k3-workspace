@@ -16,6 +16,18 @@ impl ExtSstatus {
     pub fn set_value(&mut self, val: usize) {
         self.0 = val;
     }
+    pub fn write(&self) {
+        unsafe {
+            asm!("csrw sstatus, {}", in(reg) self.0);
+        }
+    }
+    /// Vector state field, bits 10:9.
+    pub fn vs(&self) -> usize {
+        (self.0 >> 9) & 0b11
+    }
+    pub fn set_vs(&mut self, value: usize) {
+        self.0 = self.0 & !(0b11 << 9) | ((value & 0b11) << 9);
+    }
     pub fn set_spp(&mut self, spp: SPP) {
         // self.0.set_bit(8, spp as usize != 0);
         self.0 = self.0 & !(1 << 8) | ((spp as usize) << 8);
