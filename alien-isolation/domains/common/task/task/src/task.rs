@@ -333,6 +333,7 @@ impl Task {
 
     pub fn do_clone(self: &Arc<Self>, clone_args: CloneArgs) -> Option<Arc<Task>> {
         info!("<do_clone> args: {:?}", clone_args);
+        let parent_affinity = basic::get_task_affinity().unwrap_or(usize::MAX);
         let tid = Arc::new(TidHandle::new()?);
         let address_space = if clone_args.flags.contains(CloneFlags::CLONE_VM) {
             // create thread
@@ -436,7 +437,7 @@ impl Task {
 
         let context = TaskContext::new_user(VirtAddr::from(0));
         let task_basic_info = TaskBasicInfo::new(task.tid.raw(), context);
-        let scheduling_info = TaskSchedulingInfo::new(task.tid.raw(), 0, usize::MAX);
+        let scheduling_info = TaskSchedulingInfo::new(task.tid.raw(), 0, parent_affinity);
         let task_meta = TaskMeta::new(task_basic_info, scheduling_info);
 
         let k_stack_top = basic::add_one_task(task_meta).unwrap();

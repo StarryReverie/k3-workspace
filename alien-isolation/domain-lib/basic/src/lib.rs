@@ -21,10 +21,10 @@ use alloc::{boxed::Box, format, sync::Arc};
 use corelib::domain_info::DomainInfo;
 pub use corelib::{
     add_one_task, backtrace, blk_crash_trick, checkout_shared_data, constants, create_domain,
-    current_tid, exit_now, get_domain, get_task_priority, is_task_exit, kernel_satp,
-    register_domain, reload_domain, remove_task, set_task_priority, trap_from_user, trap_to_user,
-    update_domain, vaddr_to_paddr_in_kernel, wait_now, wake_up_wait_task, write_console, yield_now,
-    AlienError, AlienResult, CoreFunction,
+    current_cpu, current_tid, exit_now, get_domain, get_task_affinity, get_task_priority,
+    is_task_exit, kernel_satp, register_domain, reload_domain, remove_task, set_task_affinity,
+    set_task_priority, trap_from_user, trap_to_user, update_domain, vaddr_to_paddr_in_kernel,
+    wait_now, wake_up_wait_task, write_console, yield_now, AlienError, AlienResult, CoreFunction,
 };
 pub use domain_main::domain_main;
 use ksync::Mutex;

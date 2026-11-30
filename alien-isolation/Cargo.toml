@@ -3,6 +3,8 @@ members = [
     "kernel",
     "user/userlib",
     "user/apps/init",
+    "user/apps/ai",
+    "user/apps/whereami",
     "base/*",
     "tools/*",
     "rvfs-ref/*",

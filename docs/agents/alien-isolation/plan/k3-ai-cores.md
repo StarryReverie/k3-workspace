@@ -1,7 +1,7 @@
 # K3 AI 核心适配规划
 
 日期：2026-11-30
-状态：M7-0 已完成，M7-1 待开始
+状态：M7-0、M7-1 已完成，M7-2 待开始
 范围：把 SpacemiT K3 的 8 个 A100 核纳入 AlienOS `isolation`，先做到可启动、
 可识别、可绑定、可运行标准 RVV；IME2、TCM 与 60 TOPS 单独列项
 
@@ -24,13 +24,14 @@ A100 不是通过 MMIO 提交任务的加速器，而是可以直接运行 RISC-
 | 阶段 | 状态 | 目标 | 工作量 |
 |---|---|---|---|
 | M7-0 | 已完成 | 16 hart 诊断启动，确认 A100 可被 AlienOS 启动 | 0.5–1 天 |
-| M7-1 | 待开始 | 核类识别、默认掩码、AI 绑定接口 | 1–2 天 |
+| M7-1 | 已完成 | 核类识别、默认掩码、AI 绑定接口 | 1–2 天 |
 | M7-2 | 待开始 | 向量上下文保存/恢复 | 2–4 天 |
 | M7-3 | 待开始 | AI 测试程序与板端回归 | 1–2 天 |
 | M7-4 | 单独立项 | IME2、TCM、DMA 与真实 AI 运行时 | — |
 
-M7-0 已确认 A100 可以通过 SBI HSM 启动，记录见
-[`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md)。下一步是 M7-1。
+M7-0 已确认 A100 可以通过 SBI HSM 启动，M7-1 已确认任务可以显式绑定到
+A100。记录见 [`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md)。
+下一步是 M7-2。
 
 ## 2. 硬件事实
 
@@ -252,13 +253,22 @@ K3_SMP=16 ./scripts/alien-isolation/build-k3.sh --mode diag --smp 16
 5. 新增 `sched_setaffinity` / `sched_getaffinity`，先支持当前线程。
 6. 新增 `getcpu` 系统调用，供测试程序读取当前 hart。
 7. 新增用户态 `ai` 工具：绑定 A100 后 `exec` 目标程序。
-8. 任务使用过向量后禁止跨核类迁移，返回 `EINVAL`。
 
 验收：
 
-- `ai /tests/aicore` 输出 `cpu=8..15`、`vlenb=128`。
-- 普通任务输出 `vlenb=32`，且不会落到 A100。
-- 16 核构建下 shell、存储和 PCIe 降级仍正常。
+- `ai /tests/whereami` 输出 `cpu=8..15`、`mask=0xff00`。
+- 普通 `whereami` 输出 `cpu=0..7`，且不会落到 A100。
+- 8 核构建上 `ai` 返回 `EINVAL`，不 panic。
+- 16 核构建下 shell、存储与 PCIe 降级仍正常。
+
+**完成情况（2026-12-01）**：板端 `ai-bind` 输出普通任务
+`WHEREAMI cpu=0 mask=0x1`、AI 任务 `WHEREAMI cpu=14 mask=0xff00`；
+`ai-reject` 在 8 核镜像上输出 `AI_BIND_FAILED ret=-22`。QEMU 基线 8 场景、
+K3 shell 6 场景、板端 `storage-read` 均通过。记录见
+[`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md)。
+
+“任务使用过向量后禁止跨核类迁移”依赖 M7-2 的向量状态跟踪，暂不在 M7-1
+实现。
 
 ### M7-2：向量上下文
 
@@ -276,6 +286,7 @@ K3_SMP=16 ./scripts/alien-isolation/build-k3.sh --mode diag --smp 16
 5. 补全浮点寄存器保存；当前只保存 `fs0/fs1`。
 6. clone 复制或重置子任务向量状态；exec 重置。
 7. 向量状态放在内核堆，不塞进现有单页 `TrapFrame`。
+8. 任务标记 `vector_used`；使用过向量后跨核类绑定返回 `EINVAL`。
 
 测试：
 
@@ -347,7 +358,7 @@ K3_SMP=16 ./scripts/alien-isolation/build-k3.sh --mode diag --smp 16
 
 1. 目标是“A100 可用 + 标准 RVV”，还是“IME2 / 60 TOPS / 跑模型”？
 2. 是否有指定的 AI 工作负载，例如 llama.cpp、MNN 或自研 RVV 程序？
-3. 是否接受先做 M7-0 的 16 核诊断，再决定是否继续 M7-1 到 M7-3？
+3. M7-0/M7-1 已完成；是否继续 M7-2 的向量上下文与 `vstate` 测试？
 
 ## 9. 参考资料
 

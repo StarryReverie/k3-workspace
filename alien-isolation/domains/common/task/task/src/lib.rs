@@ -250,6 +250,15 @@ impl TaskDomain for TaskDomainImpl {
     fn do_get_priority(&self, which: i32, who: u32) -> AlienResult<i32> {
         syscall::priority::do_get_priority(which, who)
     }
+    fn do_sched_setaffinity(&self, pid: usize, mask: usize) -> AlienResult<isize> {
+        syscall::affinity::do_sched_setaffinity(pid, mask)
+    }
+    fn do_sched_getaffinity(&self, pid: usize) -> AlienResult<usize> {
+        syscall::affinity::do_sched_getaffinity(pid)
+    }
+    fn do_getcpu(&self) -> AlienResult<usize> {
+        syscall::affinity::do_getcpu()
+    }
     fn do_signal_stack(&self, ss: usize, oss: usize) -> AlienResult<isize> {
         syscall::signal::do_signal_stack(ss, oss)
     }

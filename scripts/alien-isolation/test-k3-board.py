@@ -9,6 +9,8 @@ Scenarios:
     shell-2     shell image, two harts
     shell-8     shell image, eight harts
     ai-16       diagnostic image, 16 harts including the A100 cores
+    ai-bind     bind a user task to A100 with sched_setaffinity
+    ai-reject   reject A100 binding on an 8-hart build
     storage-read    read /mnt/HELLO.TXT through the SD/FAT stack
     pcie-fallback   require Link down handling and the SD fallback
     storage-write   write, reconnect, verify and remove a test file
@@ -176,6 +178,51 @@ SCENARIOS["ai-16"] = Scenario(
                 r"vlenb=128",
             ),
             boot_timeout=240,
+            timeout=900,
+        ),
+    ),
+)
+
+SCENARIOS["ai-bind"] = Scenario(
+    name="ai-bind",
+    description="bind a user task to A100 with sched_setaffinity",
+    build=BuildSpec("shell", 16),
+    phases=(
+        Phase(
+            "affinity",
+            SHELL,
+            post_commands=(
+                "whereami",
+                "ai /tests/whereami",
+            ),
+            required=(
+                r"WHEREAMI cpu=[0-7] mask=",
+                r"WHEREAMI cpu=(8|9|10|11|12|13|14|15) mask=0xff00",
+            ),
+            post_wait=8.0,
+            boot_timeout=180,
+            timeout=900,
+        ),
+    ),
+)
+
+SCENARIOS["ai-reject"] = Scenario(
+    name="ai-reject",
+    description="reject A100 binding on an 8-hart build",
+    build=BuildSpec("shell", 2),
+    phases=(
+        Phase(
+            "reject",
+            SHELL,
+            post_commands=(
+                "whereami",
+                "ai /tests/whereami",
+            ),
+            required=(
+                r"WHEREAMI cpu=[0-1] mask=",
+                r"AI_BIND_FAILED ret=-22",
+            ),
+            post_wait=8.0,
             timeout=900,
         ),
     ),

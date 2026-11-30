@@ -1,5 +1,6 @@
 use alloc::{collections::BTreeMap, sync::Arc};
 
+use arch::hart_id;
 use basic::sync::Mutex;
 use interface::SchedulerDomain;
 use shared_heap::DBox;
@@ -7,7 +8,10 @@ use spin::Once;
 use task_meta::{TaskSchedulingInfo, TaskStatus};
 
 use super::{processor::schedule, resource::TaskMetaExt};
-use crate::task::processor::current_task;
+use crate::{
+    error::{AlienError, AlienResult},
+    task::processor::current_task,
+};
 type Tid = usize;
 static TASK_MAP: Mutex<BTreeMap<Tid, Arc<Mutex<TaskMetaExt>>>> = Mutex::new(BTreeMap::new());
 pub(super) static GLOBAL_SCHEDULER: Once<Arc<dyn SchedulerDomain>> = Once::new();
@@ -109,4 +113,41 @@ pub fn get_task_priority() -> i8 {
     let task = current_task().unwrap();
     let guard = task.lock();
     guard.scheduling_info.as_ref().unwrap().nice()
+}
+
+pub fn set_task_affinity(mask: usize) -> AlienResult<()> {
+    let topology = platform::cpu_topology();
+    let online = topology.online_mask();
+    let x100 = topology.x100_mask & online;
+    let a100 = topology.a100_mask & online;
+
+    // A task may be restricted within one core class, but it must not mix
+    // X100 and A100: the two classes have incompatible VLEN semantics.
+    if mask == 0
+        || mask & !online != 0
+        || mask & (x100 | a100) != mask
+        || (mask & x100 != 0 && mask & a100 != 0)
+    {
+        return Err(AlienError::EINVAL);
+    }
+
+    let task = current_task().ok_or(AlienError::EINVAL)?;
+    let mut guard = task.lock();
+    let info = guard.scheduling_info.as_mut().ok_or(AlienError::EINVAL)?;
+    info.cpus_allowed = mask;
+    Ok(())
+}
+
+pub fn get_task_affinity() -> AlienResult<usize> {
+    let task = current_task().ok_or(AlienError::EINVAL)?;
+    let guard = task.lock();
+    guard
+        .scheduling_info
+        .as_ref()
+        .map(|info| info.cpus_allowed)
+        .ok_or(AlienError::EINVAL)
+}
+
+pub fn get_task_cpu() -> usize {
+    hart_id()
 }

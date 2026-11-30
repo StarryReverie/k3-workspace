@@ -1,3 +1,4 @@
+pub mod affinity;
 pub mod clone;
 pub mod execve;
 pub mod exit;

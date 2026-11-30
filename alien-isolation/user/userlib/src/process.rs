@@ -2,7 +2,8 @@ use bitflags::bitflags;
 use pconst::task::WaitOptions;
 
 use crate::syscall::{
-    sys_execve, sys_exit, sys_fork, sys_getpid, sys_getpriority, sys_setpriority, sys_waitpid,
+    sys_execve, sys_exit, sys_fork, sys_getcpu, sys_getpid, sys_getpriority, sys_sched_getaffinity,
+    sys_sched_setaffinity, sys_setpriority, sys_waitpid,
 };
 
 pub fn exit(exit_code: i32) -> ! {
@@ -40,6 +41,23 @@ pub fn set_priority(which: i32, who: u32, prio: i32) -> isize {
 
 pub fn get_priority(which: i32, who: u32) -> i32 {
     sys_getpriority(which, who) as i32
+}
+
+pub fn set_affinity(mask: usize) -> isize {
+    sys_sched_setaffinity(0, core::mem::size_of::<usize>(), &mask)
+}
+
+pub fn get_affinity() -> usize {
+    let mut mask: usize = 0;
+    let _ = sys_sched_getaffinity(0, core::mem::size_of::<usize>(), &mut mask);
+    mask
+}
+
+pub fn getcpu() -> usize {
+    let mut cpu: u32 = 0;
+    let mut node: u32 = 0;
+    let _ = sys_getcpu(&mut cpu, &mut node, 0);
+    cpu as usize
 }
 
 bitflags! {

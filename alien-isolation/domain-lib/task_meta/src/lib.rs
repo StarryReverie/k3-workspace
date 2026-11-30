@@ -142,6 +142,9 @@ pub enum TaskOperation {
     ExitOver(usize),
     SetPriority(i8),
     GetPriority,
+    SetAffinity(usize),
+    GetAffinity,
+    GetCpu,
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -151,6 +154,8 @@ pub enum OperationResult {
     Null,
     ExitOver(bool),
     Priority(i8),
+    Affinity(usize),
+    Cpu(usize),
 }
 
 impl OperationResult {
@@ -177,6 +182,18 @@ impl OperationResult {
         match self {
             OperationResult::Priority(priority) => *priority,
             _ => panic!("OperationResult is not Priority"),
+        }
+    }
+    pub fn affinity(&self) -> usize {
+        match self {
+            OperationResult::Affinity(mask) => *mask,
+            _ => panic!("OperationResult is not Affinity"),
+        }
+    }
+    pub fn cpu(&self) -> usize {
+        match self {
+            OperationResult::Cpu(cpu) => *cpu,
+            _ => panic!("OperationResult is not Cpu"),
         }
     }
 }

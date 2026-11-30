@@ -72,6 +72,9 @@ pub trait TaskDomain: Basic + DowncastSync {
     fn do_mmap_device(&self, phy_addr_range: Range<usize>) -> AlienResult<isize>;
     fn do_set_priority(&self, which: i32, who: u32, priority: i32) -> AlienResult<()>;
     fn do_get_priority(&self, which: i32, who: u32) -> AlienResult<i32>;
+    fn do_sched_setaffinity(&self, pid: usize, mask: usize) -> AlienResult<isize>;
+    fn do_sched_getaffinity(&self, pid: usize) -> AlienResult<usize>;
+    fn do_getcpu(&self) -> AlienResult<usize>;
     fn do_signal_stack(&self, ss: usize, oss: usize) -> AlienResult<isize>;
     fn do_mprotect(&self, addr: usize, len: usize, prot: u32) -> AlienResult<isize>;
     fn do_load_page_fault(&self, addr: usize) -> AlienResult<()>;

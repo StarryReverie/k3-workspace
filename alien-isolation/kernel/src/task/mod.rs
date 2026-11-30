@@ -7,13 +7,12 @@ use core::arch::global_asm;
 
 use arch::hart_id;
 use basic::{sync::Once, task::TaskContext};
-use config::CPU_NUM;
 use interface::{SchedulerDomain, TaskDomain};
 use ksync::Mutex;
 pub use processor::current_tid;
 pub use scheduler::{
-    exit_now, get_task_priority, is_task_exit, remove_task, set_task_priority, wait_now,
-    wake_up_wait_task, yield_now,
+    exit_now, get_task_affinity, get_task_cpu, get_task_priority, is_task_exit, remove_task,
+    set_task_affinity, set_task_priority, wait_now, wake_up_wait_task, yield_now,
 };
 use task_meta::{TaskMeta, TaskStatus};
 
@@ -55,7 +54,16 @@ pub fn run_task() {
     processor::cpu_loop();
 }
 
-pub fn add_one_task(task_meta: TaskMeta, is_kthread: bool) -> AlienResult<usize> {
+pub fn add_one_task(mut task_meta: TaskMeta, is_kthread: bool) -> AlienResult<usize> {
+    // Threads and kernel threads historically used `usize::MAX` to mean
+    // "any CPU". With heterogeneous cores that would place them on A100,
+    // so unqualified tasks default to the X100 mask.
+    if task_meta.scheduling_info.cpus_allowed == usize::MAX {
+        let topology = platform::cpu_topology();
+        let x100 = topology.x100_mask & topology.online_mask();
+        task_meta.scheduling_info.cpus_allowed = if x100 != 0 { x100 } else { 1 };
+    }
+
     let mut task_meta_ext = TaskMetaExt::new(task_meta, is_kthread);
     let kstack_top = task_meta_ext.kstack.top();
 
@@ -73,10 +81,19 @@ pub fn synchronize_rcu() {
         return;
     }
     let task = task.expect("no current task");
+    let topology = platform::cpu_topology();
+    let online = topology.online_mask();
     let mut guard = task.lock();
     let old_cpus_allowed = guard.scheduling_info.as_ref().unwrap().cpus_allowed;
-    guard.scheduling_info.as_mut().unwrap().cpus_allowed = (1 << CPU_NUM) - 1;
-    // println!("set cpus_allowed to {}", (1 << CPU_NUM) - 1);
+    // Keep RCU synchronization inside the task's own core class. Moving a
+    // normal task to A100 here would violate the VLEN separation.
+    let sync_mask = if old_cpus_allowed & topology.a100_mask != 0 {
+        topology.a100_mask & online
+    } else {
+        topology.x100_mask & online
+    };
+    guard.scheduling_info.as_mut().unwrap().cpus_allowed = sync_mask;
+    // println!("set cpus_allowed to {:#x}", sync_mask);
     drop(guard);
     loop {
         let mut guard = task.lock();

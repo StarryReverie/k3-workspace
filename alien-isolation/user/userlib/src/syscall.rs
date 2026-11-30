@@ -41,6 +41,9 @@ syscall_id!(SYSCALL_YIELD, 124);
 syscall_id!(SYSCALL_GET_TIME, 169);
 syscall_id!(SYSCALL_GETPID, 172);
 syscall_id!(SYSCALL_GETTID, 178);
+syscall_id!(SYSCALL_SCHED_SETAFFINITY, 122);
+syscall_id!(SYSCALL_SCHED_GETAFFINITY, 123);
+syscall_id!(SYSCALL_GETCPU, 168);
 syscall_id!(SYSCALL_FORK, 220);
 syscall_id!(SYSCALL_EXEC, 221);
 syscall_id!(SYSCALL_WAITPID, 260);
@@ -107,6 +110,21 @@ syscall!(sys_exit, SYSCALL_EXIT, i32);
 syscall!(sys_yield, SYSCALL_YIELD);
 syscall!(sys_getpid, SYSCALL_GETPID);
 syscall!(sys_gettid, SYSCALL_GETTID);
+syscall!(
+    sys_sched_setaffinity,
+    SYSCALL_SCHED_SETAFFINITY,
+    usize,
+    usize,
+    *const usize
+);
+syscall!(
+    sys_sched_getaffinity,
+    SYSCALL_SCHED_GETAFFINITY,
+    usize,
+    usize,
+    *mut usize
+);
+syscall!(sys_getcpu, SYSCALL_GETCPU, *mut u32, *mut u32, usize);
 syscall!(sys_get_time, SYSCALL_GET_TIME, *mut u8);
 syscall!(sys_fork, SYSCALL_FORK);
 syscall!(

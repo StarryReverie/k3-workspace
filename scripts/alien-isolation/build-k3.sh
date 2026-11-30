@@ -168,7 +168,7 @@ if [ "$K3_MODE" = "shell" ]; then
     (
         cd "$ALIEN_DIR"
         RUSTFLAGS="-C link-arg=-T$ALIEN_DIR/user/apps/linker.ld" \
-            cargo build --release -p init --target "$TARGET"
+            cargo build --release -p init -p ai -p whereami --target "$TARGET"
     ) > "$OUT_DIR/init.log" 2>&1
 else
     echo "[2/6] diagnostic mode: skip user init"
@@ -185,6 +185,9 @@ else
     # loopback supplies the NIC that net_stack and vfs expect.
     cp "$OUT_DIR/domains/disk/gloopback" "$OUT_DIR/initrd/"
     cp "$USER_BINARIES/init" "$OUT_DIR/initrd/tests/init"
+    cp "$USER_BINARIES/ai" "$OUT_DIR/initrd/tests/ai"
+    cp "$USER_BINARIES/whereami" "$OUT_DIR/initrd/tests/whereami"
+    chmod +x "$OUT_DIR/initrd/tests/ai" "$OUT_DIR/initrd/tests/whereami"
     cp "$ALIEN_DIR/user/bin/bash" "$OUT_DIR/initrd/bin/bash"
     ln -sf bash "$OUT_DIR/initrd/bin/sh"
 fi

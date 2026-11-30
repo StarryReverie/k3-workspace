@@ -3,7 +3,7 @@ mod resource;
 
 use alloc::sync::Arc;
 
-use basic::AlienResult;
+use basic::{AlienError, AlienResult};
 use interface::TaskDomain;
 pub use ipc::*;
 use log::info;
@@ -116,6 +116,50 @@ pub fn sys_get_priority(
     task_domain
         .do_get_priority(which as i32, who as u32)
         .map(|prio| prio as isize)
+}
+
+pub fn sys_sched_setaffinity(
+    task_domain: &Arc<dyn TaskDomain>,
+    pid: usize,
+    cpusetsize: usize,
+    mask_ptr: usize,
+) -> AlienResult<isize> {
+    if cpusetsize < core::mem::size_of::<usize>() || mask_ptr == 0 {
+        return Err(AlienError::EINVAL);
+    }
+    let mask: usize = task_domain.read_val_from_user(mask_ptr)?;
+    task_domain.do_sched_setaffinity(pid, mask)
+}
+
+pub fn sys_sched_getaffinity(
+    task_domain: &Arc<dyn TaskDomain>,
+    pid: usize,
+    cpusetsize: usize,
+    mask_ptr: usize,
+) -> AlienResult<isize> {
+    if cpusetsize < core::mem::size_of::<usize>() || mask_ptr == 0 {
+        return Err(AlienError::EINVAL);
+    }
+    let mask = task_domain.do_sched_getaffinity(pid)?;
+    task_domain.write_val_to_user(mask_ptr, &mask)?;
+    Ok(0)
+}
+
+pub fn sys_getcpu(
+    task_domain: &Arc<dyn TaskDomain>,
+    cpu_ptr: usize,
+    node_ptr: usize,
+    _tcache: usize,
+) -> AlienResult<isize> {
+    let cpu = task_domain.do_getcpu()? as u32;
+    if cpu_ptr != 0 {
+        task_domain.write_val_to_user(cpu_ptr, &cpu)?;
+    }
+    if node_ptr != 0 {
+        let node: u32 = 0;
+        task_domain.write_val_to_user(node_ptr, &node)?;
+    }
+    Ok(0)
 }
 
 /// See https://man7.org/linux/man-pages/man2/sigaltstack.2.html

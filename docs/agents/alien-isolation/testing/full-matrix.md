@@ -3,7 +3,7 @@
 适用硬件：主机、QEMU `virt`、BananaPi（SpacemiT K3）
 适用系统：AlienOS `isolation`
 适用工具：`nightly-2024-10-25`、QEMU 9 及以上
-记录时间：2026-11-24
+记录时间：2026-11-24（M6）；2026-12-01（M7 追加）
 相关文档：[`qemu-matrix.md`](qemu-matrix.md)、[`k3-shell.md`](k3-shell.md)、
 [`k3-storage.md`](k3-storage.md)、[`domain-recovery.md`](domain-recovery.md)、
 [`../plan/roadmap.md`](../plan/roadmap.md)
@@ -129,19 +129,22 @@ shell、SD 读取、PCIe 降级与可选写；本次 `diag-2`、`shell-8`、
 `storage-read`、`pcie-fallback`、`storage-write` 均通过，已知会话抖动由
 脚本重试。记录见 [`k3-board-suite.md`](k3-board-suite.md)。
 
-## 7. M7-0 AI 核心诊断
+## 7. M7-0/M7-1 AI 核心诊断与绑定
 
 2026-11-30 增加 `K3_SMP=16` 诊断路径，确认 A100 可以被 AlienOS 启动：
 
 | 项目 | 结果 |
 |---|---|
 | 板端 `ai-16` | 通过；hart 8–15 输出 `class=A100 vlenb=128`，`K3_SMP_READY=16` |
+| 板端 `ai-bind` | 通过；普通任务 `cpu=0 mask=0x1`，AI 任务 `cpu=14 mask=0xff00` |
+| 板端 `ai-reject` | 通过；8 核镜像返回 `AI_BIND_FAILED ret=-22` |
 | 板端 `diag-2` | 通过 |
 | 板端 `shell-2` | 通过 |
-| 板端 `storage-read` | 通过 |
+| 板端 `storage-read` | 通过（一次瞬时重试） |
 | QEMU K3 `k3-1/2/8` | 3/3 |
 | QEMU 基线 8 场景 | 8/8 |
-| K3 shell QEMU `1/2/8` | 3/3 |
+| K3 shell QEMU `1/2/8` + NVMe | 6/6 |
 
-X100 的 `vlenb` 为 32，A100 为 128。记录与命令见
+X100 的 `vlenb` 为 32，A100 为 128。M7-1 的 `sched_setaffinity` /
+`getcpu` 与 `ai`/`whereami` 记录与命令见
 [`k3-ai-cores.md`](k3-ai-cores.md)。

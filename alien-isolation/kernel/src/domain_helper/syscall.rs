@@ -330,6 +330,14 @@ impl CoreFunction for DomainSyscall {
                 let nice = crate::task::get_task_priority();
                 Ok(OperationResult::Priority(nice))
             }
+            TaskOperation::SetAffinity(mask) => {
+                crate::task::set_task_affinity(mask)?;
+                Ok(OperationResult::Null)
+            }
+            TaskOperation::GetAffinity => {
+                Ok(OperationResult::Affinity(crate::task::get_task_affinity()?))
+            }
+            TaskOperation::GetCpu => Ok(OperationResult::Cpu(crate::task::get_task_cpu())),
         }
     }
     fn checkout_shared_data(&self) -> AlienResult<()> {

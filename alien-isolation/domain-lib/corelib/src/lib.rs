@@ -21,6 +21,7 @@ pub mod constants {
 
     use crate::AlienError;
 
+    pub const SYSCALL_GETCPU: usize = 168;
     pub const AT_FDCWD: isize = -100isize;
     #[derive(Copy, Clone, Debug, Eq, PartialOrd, PartialEq, Hash, Ord)]
     pub struct DeviceId {
@@ -303,6 +304,27 @@ mod core_impl {
             .get_must()
             .task_op(TaskOperation::GetPriority)
             .map(|res| res.priority())
+    }
+
+    pub fn set_task_affinity(mask: usize) -> AlienResult<()> {
+        CORE_FUNC
+            .get_must()
+            .task_op(TaskOperation::SetAffinity(mask))?;
+        Ok(())
+    }
+
+    pub fn get_task_affinity() -> AlienResult<usize> {
+        CORE_FUNC
+            .get_must()
+            .task_op(TaskOperation::GetAffinity)
+            .map(|res| res.affinity())
+    }
+
+    pub fn current_cpu() -> AlienResult<usize> {
+        CORE_FUNC
+            .get_must()
+            .task_op(TaskOperation::GetCpu)
+            .map(|res| res.cpu())
     }
 
     pub fn checkout_shared_data() -> AlienResult<()> {

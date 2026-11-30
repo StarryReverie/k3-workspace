@@ -22,12 +22,15 @@ SD/FAT 读取、PCIe 降级与可选写测试固化成可重复场景。脚本�
 | `shell-2` | shell smp=2 | `Alien:/#` 提示符 |
 | `shell-8` | shell smp=8 | `Alien:/#` 提示符 |
 | `ai-16` | diag smp=16 | 16 hart 启动，A100 分类与 `vlenb` |
+| `ai-bind` | shell smp=16 | 普通任务留在 X100，`ai` 绑定 A100 |
+| `ai-reject` | shell smp=2 | 8 核构建拒绝 A100 掩码 |
 | `storage-read` | shell smp=2 | 通过 SD/FAT 读取 `/mnt/HELLO.TXT` |
 | `pcie-fallback` | shell smp=2 | Port0 Link down、跳过 NVMe、SD 回退 |
 | `storage-write` | shell smp=2，写 feature | 写入、重连后读取、`fatrm` 删除 |
 | `all` | 多个 | `diag-2`、`shell-2`、`shell-8`、`storage-read`、`pcie-fallback` |
 
 `storage-write` 会修改 SD 卡，必须显式传 `--allow-sd-write`，不在 `all` 中。
+`ai-16`、`ai-bind`、`ai-reject` 依赖 16 核或 A100 路径，也单独执行。
 
 ## 使用
 
@@ -42,6 +45,9 @@ nix develop
 
 # 16 hart 诊断，包含 A100
 ./scripts/alien-isolation/test-k3-board.py --build ai-16
+
+# A100 绑定与 8 核拒绝
+./scripts/alien-isolation/test-k3-board.py --build ai-bind ai-reject
 
 # 使用已有镜像跑完整只读套件
 ./scripts/alien-isolation/test-k3-board.py --no-build all
@@ -114,6 +120,8 @@ U-Boot `fatrm`。长命令行在串口行编辑下可能出现字符损坏，因
 |---|---|---|
 | `diag-2` | 通过 | `--build` 构建后启动到 `K3_BOOT_OK` |
 | `ai-16` | 通过 | 16 hart 启动，A100 输出 `vlenb=128`，`K3_SMP_READY=16` |
+| `ai-bind` | 通过 | 普通任务 `cpu=0`，AI 任务 `cpu=14 mask=0xff00` |
+| `ai-reject` | 通过 | 8 核镜像返回 `AI_BIND_FAILED ret=-22` |
 | `shell-8` | 通过 | 首次遇到瞬时错误，第二次通过 |
 | `storage-read` | 通过 | 读取 `HELLO.TXT`，后续复跑有一次重试 |
 | `pcie-fallback` | 通过 | 首次 `CMD8`/`EQOS`/WebSocket 重置，第二次通过 |

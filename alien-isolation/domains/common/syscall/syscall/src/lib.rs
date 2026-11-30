@@ -269,6 +269,13 @@ impl SysCallDomain for SysCallDomainImpl {
             SYSCALL_GETGID => sys_get_gid(&self.task_domain),
             SYSCALL_GETEGID => sys_get_egid(&self.task_domain),
             SYSCALL_GETTID => sys_get_tid(),
+            SYSCALL_SCHED_SETAFFINITY => {
+                sys_sched_setaffinity(&self.task_domain, args[0], args[1], args[2])
+            }
+            SYSCALL_SCHED_GETAFFINITY => {
+                sys_sched_getaffinity(&self.task_domain, args[0], args[1], args[2])
+            }
+            SYSCALL_GETCPU => sys_getcpu(&self.task_domain, args[0], args[1], args[2]),
             SYSCALL_SOCKET => sys_socket(
                 &self.task_domain,
                 &self.vfs_domain,

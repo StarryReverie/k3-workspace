@@ -22,7 +22,7 @@
 | 域崩溃恢复与热替换 | 完成，QEMU `blk-crash` 与 `block-swap` 场景；不支持的替换返回错误 |
 | K3 PCIe 自主初始化 | PHY 阶段完成：寄存器取证、时钟门控、PHY 初始化与 PLL 锁定；链路训练暂缓 |
 | K3 板端回归 | 完成，`test-k3-board.py` 覆盖诊断、shell、存储、PCIe 降级与可选写 |
-| K3 AI 核心（A100） | M7-0 完成，16 核可启动；绑定、向量上下文与 IME2 分阶段推进，见 `plan/k3-ai-cores.md` |
+| K3 AI 核心（A100） | M7-0/M7-1 完成，16 核可启动，任务可绑定 A100；向量上下文与 IME2 待推进，见 `plan/k3-ai-cores.md` |
 
 K3 PCIe 的链路训练与真实 NVMe 验收按当前决定暂缓。已完成部分包括 Port4
 的时钟门控、DBI/PHY 访问与 PHY 初始化，记录见
@@ -63,7 +63,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`testing/k3-qemu.md`](testing/k3-qemu.md) | K3 诊断内核的高地址 QEMU 回归 |
 | [`testing/k3-board.md`](testing/k3-board.md) | K3 诊断内核的真实板卡启动 |
 | [`testing/k3-board-suite.md`](testing/k3-board-suite.md) | K3 板端诊断、shell、存储与 PCIe 回归脚本 |
-| [`testing/k3-ai-cores.md`](testing/k3-ai-cores.md) | K3 A100 诊断启动与 16 hart 板端结果 |
+| [`testing/k3-ai-cores.md`](testing/k3-ai-cores.md) | K3 A100 诊断启动、16 hart 与亲和性绑定结果 |
 | [`testing/k3-shell.md`](testing/k3-shell.md) | K3 shell 的 QEMU 与板端回归 |
 | [`testing/k3-storage.md`](testing/k3-storage.md) | SDHCI 读写、块栈与 FAT 回归 |
 | [`testing/qemu-nvme.md`](testing/qemu-nvme.md) | QEMU NVMe 1/2/8 核回归与板端回退 |

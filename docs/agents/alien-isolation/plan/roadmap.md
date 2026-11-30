@@ -138,8 +138,8 @@ NVMe 与 PCIe 硬件验收暂缓后，当前可推进的工作不依赖带盘板
    会话抖动重试。
 3. 验证块域反复热替换的资源回收；必要时扩展 `sys_reload_domain`。
 4. 把域集合从 `cfg` 静态列表改为平台清单。
-5. 视需要补充 SD/FAT 写、以太网或 CI；K3 AI 核心已进入 M7，16 hart 诊断
-   已完成，见 [`k3-ai-cores.md`](k3-ai-cores.md)。
+5. 视需要补充 SD/FAT 写、以太网或 CI；K3 AI 核心 M7-0/M7-1 已完成，
+   16 hart 诊断与 A100 绑定可用，见 [`k3-ai-cores.md`](k3-ai-cores.md)。
 
 以下硬件工作等重新确认后再做：
 
