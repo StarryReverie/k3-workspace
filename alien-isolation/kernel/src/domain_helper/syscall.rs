@@ -338,6 +338,10 @@ impl CoreFunction for DomainSyscall {
                 Ok(OperationResult::Affinity(crate::task::get_task_affinity()?))
             }
             TaskOperation::GetCpu => Ok(OperationResult::Cpu(crate::task::get_task_cpu())),
+            TaskOperation::ClearVectorState => {
+                crate::task::clear_vector_state()?;
+                Ok(OperationResult::Null)
+            }
         }
     }
     fn checkout_shared_data(&self) -> AlienResult<()> {

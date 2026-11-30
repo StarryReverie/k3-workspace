@@ -1,4 +1,8 @@
-use core::ops::{Deref, DerefMut};
+use alloc::boxed::Box;
+use core::{
+    fmt,
+    ops::{Deref, DerefMut},
+};
 
 use config::{FRAME_SIZE, KTHREAD_STACK_SIZE, USER_KERNEL_STACK_SIZE};
 use mem::{FrameTracker, VirtAddr};
@@ -39,11 +43,63 @@ impl Drop for KStack {
     }
 }
 
+/// Maximum vector register file size: 32 registers × 128 bytes (VLEN 1024).
+pub const VECTOR_DATA_BYTES: usize = 4096;
+
+#[repr(align(64))]
+pub struct VectorData([u8; VECTOR_DATA_BYTES]);
+
+impl VectorData {
+    fn new() -> Self {
+        Self([0; VECTOR_DATA_BYTES])
+    }
+    pub fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.0.as_mut_ptr()
+    }
+    pub fn as_ptr(&self) -> *const u8 {
+        self.0.as_ptr()
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct VectorCsrs {
+    pub vl: usize,
+    pub vtype: usize,
+    pub vstart: usize,
+    pub vcsr: usize,
+    pub fcsr: usize,
+}
+
+pub struct VectorState {
+    pub data: Box<VectorData>,
+    pub csrs: VectorCsrs,
+}
+
+impl VectorState {
+    fn new() -> Self {
+        Self {
+            data: Box::new(VectorData::new()),
+            csrs: VectorCsrs::default(),
+        }
+    }
+}
+
+impl fmt::Debug for VectorState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VectorState")
+            .field("csrs", &self.csrs)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug)]
 pub struct TaskMetaExt {
     pub kstack: KStack,
     pub basic_info: TaskBasicInfo,
     pub scheduling_info: Option<DBox<TaskSchedulingInfo>>,
+    pub vector_state: Option<Box<VectorState>>,
+    pub vector_used: bool,
 }
 
 impl TaskMetaExt {
@@ -61,7 +117,17 @@ impl TaskMetaExt {
             kstack,
             basic_info,
             scheduling_info: Some(DBox::new(scheduling_info)),
+            vector_state: None,
+            vector_used: false,
         }
+    }
+    pub fn ensure_vector_state(&mut self) -> &mut VectorState {
+        self.vector_state
+            .get_or_insert_with(|| Box::new(VectorState::new()))
+    }
+    pub fn clear_vector_state(&mut self) {
+        self.vector_state = None;
+        self.vector_used = false;
     }
     pub fn take_scheduling_info(&mut self) -> DBox<TaskSchedulingInfo> {
         self.scheduling_info

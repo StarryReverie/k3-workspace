@@ -327,6 +327,13 @@ mod core_impl {
             .map(|res| res.cpu())
     }
 
+    pub fn clear_vector_state() -> AlienResult<()> {
+        CORE_FUNC
+            .get_must()
+            .task_op(TaskOperation::ClearVectorState)?;
+        Ok(())
+    }
+
     pub fn checkout_shared_data() -> AlienResult<()> {
         CORE_FUNC.get_must().checkout_shared_data()
     }

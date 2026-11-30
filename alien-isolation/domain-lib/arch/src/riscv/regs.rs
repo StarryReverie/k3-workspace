@@ -28,6 +28,13 @@ impl ExtSstatus {
     pub fn set_vs(&mut self, value: usize) {
         self.0 = self.0 & !(0b11 << 9) | ((value & 0b11) << 9);
     }
+    /// Floating-point state field, bits 14:13.
+    pub fn fs(&self) -> usize {
+        (self.0 >> 13) & 0b11
+    }
+    pub fn set_fs(&mut self, value: usize) {
+        self.0 = self.0 & !(0b11 << 13) | ((value & 0b11) << 13);
+    }
     pub fn set_spp(&mut self, spp: SPP) {
         // self.0.set_bit(8, spp as usize != 0);
         self.0 = self.0 & !(1 << 8) | ((spp as usize) << 8);

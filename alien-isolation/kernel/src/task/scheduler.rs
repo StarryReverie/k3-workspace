@@ -133,8 +133,17 @@ pub fn set_task_affinity(mask: usize) -> AlienResult<()> {
 
     let task = current_task().ok_or(AlienError::EINVAL)?;
     let mut guard = task.lock();
-    let info = guard.scheduling_info.as_mut().ok_or(AlienError::EINVAL)?;
-    info.cpus_allowed = mask;
+    let old_mask = guard
+        .scheduling_info
+        .as_ref()
+        .map(|info| info.cpus_allowed)
+        .ok_or(AlienError::EINVAL)?;
+    let old_is_ai = old_mask & a100 != 0;
+    let new_is_ai = mask & a100 != 0;
+    if guard.vector_used && old_is_ai != new_is_ai {
+        return Err(AlienError::EINVAL);
+    }
+    guard.scheduling_info.as_mut().unwrap().cpus_allowed = mask;
     Ok(())
 }
 
@@ -150,4 +159,10 @@ pub fn get_task_affinity() -> AlienResult<usize> {
 
 pub fn get_task_cpu() -> usize {
     hart_id()
+}
+
+pub fn clear_vector_state() -> AlienResult<()> {
+    let task = current_task().ok_or(AlienError::EINVAL)?;
+    task.lock().clear_vector_state();
+    Ok(())
 }

@@ -214,8 +214,9 @@ WHEREAMI cpu=10 mask=0xff00
 
 ## 8. 边界
 
-- M7-1 只验证绑定；AI 任务还没有向量上下文，不能安全运行 RVV。
-- `sstatus.VS` 仍未在用户任务中启用；`whereami` 不读取 `vlenb`。
+- M7-1 阶段只验证绑定；向量上下文在 M7-2 完成，见
+  [`k3-vector-context.md`](k3-vector-context.md)。
+- M7-1 阶段 `sstatus.VS` 尚未在用户任务中启用；`whereami` 不读取 `vlenb`。
 - `ai` 的 A100 掩码固定为 `0xff00`，只适用于 16 核 K3。
 - `sched_setaffinity` 只支持当前线程，不支持任意 pid。
 - A100 的外部中断没有单独验证。
@@ -223,6 +224,6 @@ WHEREAMI cpu=10 mask=0xff00
 
 ## 9. 下一步
 
-M7-2：用户任务 `sstatus.VS`、每任务 4 KB 向量状态、trap 保存/恢复、
-QEMU V 测试与板端 `vstate` 测试。完整规划见
+M7-2 已完成，记录见 [`k3-vector-context.md`](k3-vector-context.md)。
+下一步是 M7-3：`aicore` 标准 RVV 计算测试与性能基线。完整规划见
 [`../plan/k3-ai-cores.md`](../plan/k3-ai-cores.md)。

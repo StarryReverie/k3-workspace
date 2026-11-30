@@ -129,7 +129,7 @@ shell、SD 读取、PCIe 降级与可选写；本次 `diag-2`、`shell-8`、
 `storage-read`、`pcie-fallback`、`storage-write` 均通过，已知会话抖动由
 脚本重试。记录见 [`k3-board-suite.md`](k3-board-suite.md)。
 
-## 7. M7-0/M7-1 AI 核心诊断与绑定
+## 7. M7-0 到 M7-2 AI 核心诊断、绑定与向量
 
 2026-11-30 增加 `K3_SMP=16` 诊断路径，确认 A100 可以被 AlienOS 启动：
 
@@ -138,9 +138,11 @@ shell、SD 读取、PCIe 降级与可选写；本次 `diag-2`、`shell-8`、
 | 板端 `ai-16` | 通过；hart 8–15 输出 `class=A100 vlenb=128`，`K3_SMP_READY=16` |
 | 板端 `ai-bind` | 通过；普通任务 `cpu=0 mask=0x1`，AI 任务 `cpu=14 mask=0xff00` |
 | 板端 `ai-reject` | 通过；8 核镜像返回 `AI_BIND_FAILED ret=-22` |
+| 板端 `vstate` | 通过；X100 `vlenb=32`，A100 `vlenb=128` |
+| 板端 `vbind` | 通过；使用向量后跨类绑定返回 `EINVAL` |
 | 板端 `diag-2` | 通过 |
 | 板端 `shell-2` | 通过 |
-| 板端 `storage-read` | 通过（一次瞬时重试） |
+| 板端 `storage-read` | 通过（瞬时重试后） |
 | QEMU K3 `k3-1/2/8` | 3/3 |
 | QEMU 基线 8 场景 | 8/8 |
 | K3 shell QEMU `1/2/8` + NVMe | 6/6 |

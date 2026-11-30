@@ -1,5 +1,5 @@
 mod processor;
-mod resource;
+pub(crate) mod resource;
 mod scheduler;
 
 use alloc::sync::Arc;
@@ -9,16 +9,16 @@ use arch::hart_id;
 use basic::{sync::Once, task::TaskContext};
 use interface::{SchedulerDomain, TaskDomain};
 use ksync::Mutex;
-pub use processor::current_tid;
+pub use processor::{current_task, current_tid};
 pub use scheduler::{
-    exit_now, get_task_affinity, get_task_cpu, get_task_priority, is_task_exit, remove_task,
-    set_task_affinity, set_task_priority, wait_now, wake_up_wait_task, yield_now,
+    clear_vector_state, exit_now, get_task_affinity, get_task_cpu, get_task_priority, is_task_exit,
+    remove_task, set_task_affinity, set_task_priority, wait_now, wake_up_wait_task, yield_now,
 };
 use task_meta::{TaskMeta, TaskStatus};
 
 use crate::{
     error::AlienResult,
-    task::{processor::current_task, resource::TaskMetaExt, scheduler::TASK_WAIT_QUEUE},
+    task::{resource::TaskMetaExt, scheduler::TASK_WAIT_QUEUE},
 };
 
 global_asm!(include_str!("switch.asm"));

@@ -5,6 +5,8 @@ members = [
     "user/apps/init",
     "user/apps/ai",
     "user/apps/whereami",
+    "user/apps/vstate",
+    "user/apps/vbind",
     "base/*",
     "tools/*",
     "rvfs-ref/*",

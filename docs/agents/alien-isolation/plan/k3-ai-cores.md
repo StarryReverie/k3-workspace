@@ -1,7 +1,7 @@
 # K3 AI 核心适配规划
 
 日期：2026-11-30
-状态：M7-0、M7-1 已完成，M7-2 待开始
+状态：M7-0、M7-1、M7-2 已完成，M7-3 待开始
 范围：把 SpacemiT K3 的 8 个 A100 核纳入 AlienOS `isolation`，先做到可启动、
 可识别、可绑定、可运行标准 RVV；IME2、TCM 与 60 TOPS 单独列项
 
@@ -25,13 +25,15 @@ A100 不是通过 MMIO 提交任务的加速器，而是可以直接运行 RISC-
 |---|---|---|---|
 | M7-0 | 已完成 | 16 hart 诊断启动，确认 A100 可被 AlienOS 启动 | 0.5–1 天 |
 | M7-1 | 已完成 | 核类识别、默认掩码、AI 绑定接口 | 1–2 天 |
-| M7-2 | 待开始 | 向量上下文保存/恢复 | 2–4 天 |
+| M7-2 | 已完成 | 向量上下文保存/恢复 | 2–4 天 |
 | M7-3 | 待开始 | AI 测试程序与板端回归 | 1–2 天 |
 | M7-4 | 单独立项 | IME2、TCM、DMA 与真实 AI 运行时 | — |
 
 M7-0 已确认 A100 可以通过 SBI HSM 启动，M7-1 已确认任务可以显式绑定到
-A100。记录见 [`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md)。
-下一步是 M7-2。
+A100，M7-2 已确认 RVV 状态可以在 X100 与 A100 上跨 trap 保持。记录见
+[`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md) 与
+[`../testing/k3-vector-context.md`](../testing/k3-vector-context.md)。
+下一步是 M7-3。
 
 ## 2. 硬件事实
 
@@ -283,8 +285,8 @@ K3 shell 6 场景、板端 `storage-read` 均通过。记录见
    - `vl`、`vtype`、`vstart`、`vcsr`
    - `fcsr`
 4. trap 进入时只在 `VS == Dirty` 时保存；返回用户态前恢复。
-5. 补全浮点寄存器保存；当前只保存 `fs0/fs1`。
-6. clone 复制或重置子任务向量状态；exec 重置。
+5. 补全浮点寄存器保存；已扩展为 `fs0–fs11` 与 `fcsr`。
+6. clone 重置子任务向量状态；exec 重置。
 7. 向量状态放在内核堆，不塞进现有单页 `TrapFrame`。
 8. 任务标记 `vector_used`；使用过向量后跨核类绑定返回 `EINVAL`。
 
@@ -294,15 +296,23 @@ K3 shell 6 场景、板端 `storage-read` 均通过。记录见
 - 板端在 X100（VLEN 256）和 A100（VLEN 1024）各跑一次。
 - 两个 RVV 任务交替，检查各自向量寄存器内容不串。
 
+**完成情况（2026-12-01）**：板端 `vstate` 在 X100 输出
+`vlenb=32`、在 A100 输出 `vlenb=128`，父子任务都通过；`vbind` 在两类核上
+均返回 `EINVAL`。QEMU V CPU、QEMU 基线 8 场景、K3 shell 6 场景与板端
+`storage-read` 均通过。记录见
+[`../testing/k3-vector-context.md`](../testing/k3-vector-context.md)。
+
 ### M7-3：AI 测试与板端回归
 
 新增用户程序：
 
-| 程序 | 作用 |
-|---|---|
-| `aicore` | 读取 `vlenb`，跑一段最小 RVV 计算；CPU 编号通过 `getcpu` 系统调用获取 |
-| `vstate` | 写入独特向量值，主动让出，再校验值是否保持 |
-| `ai` | 绑定当前线程到 A100 后 `exec` 目标 |
+| 程序 | 状态 | 作用 |
+|---|---|---|
+| `aicore` | 待做 | 读取 `vlenb`，跑一段最小 RVV 计算 |
+| `whereami` | M7-1 完成 | 打印 CPU 与亲和性掩码 |
+| `vstate` | M7-2 完成 | 写入独特向量值，主动让出，再校验值是否保持 |
+| `vbind` | M7-2 完成 | 使用向量后拒绝跨类绑定 |
+| `ai` | M7-1 完成 | 绑定当前线程到 A100 后 `exec` 目标 |
 
 用户态不能像内核一样从 `tp` 读取 hart id：进入用户态后 `tp` 是 TLS 指针。
 因此 CPU 编号要么由新增的 `getcpu` 系统调用返回，要么只依赖 `vlenb`
@@ -312,10 +322,11 @@ K3 shell 6 场景、板端 `storage-read` 均通过。记录见
 
 | 场景 | 内容 |
 |---|---|
-| `ai-16` | 16 hart 诊断，断言 `K3_SMP_READY=16` |
-| `ai-core` | `ai /tests/aicore`，断言 `vlenb=128`、`AI_OK` |
-| `ai-fallback` | 普通执行 `aicore`，断言 `vlenb=32` |
-| `ai-vstate` | 两个 RVV 任务交替，断言 `VSTATE_OK` |
+| `ai-16` | 16 hart 诊断，断言 `K3_SMP_READY=16`（已完成） |
+| `ai-core` | `ai /tests/aicore`，断言 `vlenb=128`、`AI_OK`（待做） |
+| `ai-fallback` | 普通执行 `aicore`，断言 `vlenb=32`（待做） |
+| `vstate` | 两个 RVV 任务交替，断言 `VSTATE_DONE`（已完成） |
+| `vbind` | 使用向量后跨类绑定返回 `EINVAL`（已完成） |
 
 `ai-*` 不放进默认 `all`，避免板端套件变慢；单独执行。
 
@@ -358,7 +369,7 @@ K3 shell 6 场景、板端 `storage-read` 均通过。记录见
 
 1. 目标是“A100 可用 + 标准 RVV”，还是“IME2 / 60 TOPS / 跑模型”？
 2. 是否有指定的 AI 工作负载，例如 llama.cpp、MNN 或自研 RVV 程序？
-3. M7-0/M7-1 已完成；是否继续 M7-2 的向量上下文与 `vstate` 测试？
+3. M7-0 到 M7-2 已完成；是否继续 M7-3 的 `aicore` 计算测试与性能基线？
 
 ## 9. 参考资料
 

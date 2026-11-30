@@ -11,6 +11,8 @@ Scenarios:
     ai-16       diagnostic image, 16 harts including the A100 cores
     ai-bind     bind a user task to A100 with sched_setaffinity
     ai-reject   reject A100 binding on an 8-hart build
+    vstate      RVV state survives context switches on X100 and A100
+    vbind       reject cross-class migration after vector use
     storage-read    read /mnt/HELLO.TXT through the SD/FAT stack
     pcie-fallback   require Link down handling and the SD fallback
     storage-write   write, reconnect, verify and remove a test file
@@ -223,6 +225,54 @@ SCENARIOS["ai-reject"] = Scenario(
                 r"AI_BIND_FAILED ret=-22",
             ),
             post_wait=8.0,
+            timeout=900,
+        ),
+    ),
+)
+
+SCENARIOS["vstate"] = Scenario(
+    name="vstate",
+    description="RVV state survives context switches on X100 and A100",
+    build=BuildSpec("shell", 16),
+    phases=(
+        Phase(
+            "vstate",
+            SHELL,
+            post_commands=(
+                "vstate",
+                "ai /tests/vstate",
+            ),
+            required=(
+                r"VSTATE_DONE cpu=[0-7]",
+                r"VSTATE_DONE cpu=(8|9|10|11|12|13|14|15)",
+                r"vlenb=32",
+                r"vlenb=128",
+            ),
+            post_wait=10.0,
+            boot_timeout=180,
+            timeout=900,
+        ),
+    ),
+)
+
+SCENARIOS["vbind"] = Scenario(
+    name="vbind",
+    description="reject cross-class migration after vector use",
+    build=BuildSpec("shell", 16),
+    phases=(
+        Phase(
+            "vbind",
+            SHELL,
+            post_commands=(
+                "vbind",
+                "ai /tests/vbind",
+            ),
+            required=(
+                r"VBIND_REJECT cpu=[0-7] ret=-22",
+                r"VBIND_REJECT cpu=(8|9|10|11|12|13|14|15) ret=-22",
+            ),
+            post_wait=8.0,
+            boot_timeout=180,
             timeout=900,
         ),
     ),

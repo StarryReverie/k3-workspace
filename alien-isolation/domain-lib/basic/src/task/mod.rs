@@ -27,7 +27,9 @@ pub struct TrapFrame {
     trap_handler: usize,
     hart_id: usize,
     pub sstatus: ExtSstatus,
-    fg: [usize; 2],
+    /// Callee-saved floating-point registers fs0–fs11.
+    fg: [usize; 12],
+    fcsr: usize,
 }
 
 impl TrapFrame {
@@ -42,6 +44,10 @@ impl TrapFrame {
         sstatus.set_spie();
         sstatus.set_spp(SPP::User);
         sstatus.set_sie(false);
+        sstatus.set_fs(1);
+        // Allow user mode to execute vector instructions. On harts without V,
+        // this field is WARL and reads back as zero.
+        sstatus.set_vs(1);
         let mut res = Self {
             x: [0; 32],
             sepc: entry,
@@ -50,7 +56,8 @@ impl TrapFrame {
             trap_handler,
             hart_id: 0,
             sstatus,
-            fg: [0; 2],
+            fg: [0; 12],
+            fcsr: 0,
         };
         res.x[2] = sp;
         res

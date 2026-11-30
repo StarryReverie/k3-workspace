@@ -1,4 +1,5 @@
 mod exception;
+mod vector;
 
 use alloc::sync::Arc;
 use core::arch::{asm, global_asm};
@@ -109,6 +110,7 @@ pub fn user_trap_vector() {
         // check_task_timer_expired();
         // }
         set_kernel_trap_entry();
+        vector::save_current();
         let cause = riscv::register::scause::read();
         let cause = cause.cause();
         cause.do_user_handle();
@@ -119,6 +121,7 @@ pub fn user_trap_vector() {
         // }
         // task.access_inner().update_timer();
         // check_task_timer_expired();
+        vector::restore_current();
         trap_return();
     }
 }

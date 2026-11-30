@@ -29,6 +29,18 @@ user_v:
     sd t0, 37*8(sp)
     fsd fs0, 38*8(sp)
     fsd fs1, 39*8(sp)
+    fsd fs2, 40*8(sp)
+    fsd fs3, 41*8(sp)
+    fsd fs4, 42*8(sp)
+    fsd fs5, 43*8(sp)
+    fsd fs6, 44*8(sp)
+    fsd fs7, 45*8(sp)
+    fsd fs8, 46*8(sp)
+    fsd fs9, 47*8(sp)
+    fsd fs10, 48*8(sp)
+    fsd fs11, 49*8(sp)
+    frcsr t0
+    sd t0, 50*8(sp)
     # read user stack from sscratch and save it in TrapContext
     csrr t2, sscratch
     sd t2, 2*8(sp)
@@ -63,11 +75,13 @@ user_r:
     # restore sstatus/sepc
     ld t1, 32*8(sp)
     ld t0, 37*8(sp)
+    ld t2, 50*8(sp)
     # save cpu_id
     sd tp, 36*8(sp)
 
     csrw sepc, t1
     csrw sstatus, t0
+    fscsr t2
     # restore general purpose registers except x0/sp
     ld x1, 1*8(sp)
     .set n, 3
@@ -77,6 +91,16 @@ user_r:
     .endr
     fld fs0, 38*8(sp)
     fld fs1, 39*8(sp)
+    fld fs2, 40*8(sp)
+    fld fs3, 41*8(sp)
+    fld fs4, 42*8(sp)
+    fld fs5, 43*8(sp)
+    fld fs6, 44*8(sp)
+    fld fs7, 45*8(sp)
+    fld fs8, 46*8(sp)
+    fld fs9, 47*8(sp)
+    fld fs10, 48*8(sp)
+    fld fs11, 49*8(sp)
 
     # back to user stack
     ld sp, 2*8(sp)

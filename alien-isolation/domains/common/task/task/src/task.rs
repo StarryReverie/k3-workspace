@@ -447,6 +447,10 @@ impl Task {
         let trap_context = task.trap_frame();
 
         // *trap_context = *old_trap_context;
+        // The child starts with a fresh vector/FP state. It must not inherit
+        // the parent's dirty VS bit without a matching vector buffer.
+        trap_context.sstatus.set_vs(1);
+        trap_context.sstatus.set_fs(1);
         // 设置内核栈地址
         trap_context.update_k_sp(VirtAddr::from(k_stack_top));
 
@@ -519,6 +523,7 @@ impl Task {
         *trap_frame =
             TrapFrame::new_user(elf_info.entry, user_sp, VirtAddr::from(self.kernel_stack));
         trap_frame.update_tp(VirtAddr::from(elf_info.tls)); // tp --> tls
+        basic::clear_vector_state()?;
         Ok(())
     }
 }

@@ -145,6 +145,7 @@ pub enum TaskOperation {
     SetAffinity(usize),
     GetAffinity,
     GetCpu,
+    ClearVectorState,
 }
 
 #[derive(Debug, Copy, Clone)]

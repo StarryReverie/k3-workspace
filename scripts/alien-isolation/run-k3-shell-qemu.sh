@@ -8,6 +8,7 @@
 #   --out DIR      build directory (default: <alien>/build/k3-shell/smp-<N>)
 #   --no-aia       use the default QEMU machine without IMSIC/APLIC
 #   --nvme         attach <out>/nvme.img as a PCIe NVMe drive
+#   --cpu MODEL    QEMU CPU model, e.g. rv64,v=true,vlen=1024
 #
 # AIA is enabled by default: QEMU exposes an S-level IMSIC at 0x28000000 and
 # an S-level APLIC at 0x0d000000, matching the addresses the K3 kernel maps.
@@ -25,6 +26,7 @@ QEMU_MEMORY=${QEMU_MEMORY:-10G}
 QEMU_TIMEOUT=${QEMU_TIMEOUT:-60}
 QEMU_AIA=${QEMU_AIA:-aplic-imsic}
 QEMU_NVME=${QEMU_NVME:-0}
+QEMU_CPU=${QEMU_CPU:-}
 OUT_DIR=${OUT_DIR:-}
 
 while [ $# -gt 0 ]; do
@@ -35,6 +37,7 @@ while [ $# -gt 0 ]; do
         --out) OUT_DIR=$2; shift 2 ;;
         --no-aia) QEMU_AIA=""; shift ;;
         --nvme) QEMU_NVME=1; shift ;;
+        --cpu) QEMU_CPU=$2; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -78,6 +81,10 @@ QEMU_ARGS=(
     -initrd "$OUT_DIR/initramfs.cpio.gz"
     -append "rdinit=/init"
 )
+
+if [ -n "$QEMU_CPU" ]; then
+    QEMU_ARGS+=(-cpu "$QEMU_CPU")
+fi
 
 if [ "$QEMU_NVME" = "1" ]; then
     QEMU_ARGS+=(
