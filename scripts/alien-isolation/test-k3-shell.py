@@ -5,7 +5,9 @@ Scenarios:
     k3-shell-1   one hart
     k3-shell-2   two harts
     k3-shell-8   eight harts
-    all          all three
+    k3-v-256     sixteen V harts, vlen=256 (X100-like)
+    k3-v-1024    sixteen V harts, vlen=1024 (A100-like)
+    all          the three shell scenarios
 
 Each scenario waits for the user init to exec /bin/sh, checks every secondary
 hart, confirms that AIA enabled the UART IRQ, performs a round trip through
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import time
@@ -41,10 +44,16 @@ class Scenario:
     name: str
     smp: int
     nvme: bool = False
+    cpu: str | None = None
+    # (shell command, regex to wait for) pairs.
+    commands: tuple[tuple[str, str], ...] = ()
+    # Patterns that must appear in the serial log after the commands.
+    required: tuple[str, ...] = ()
 
     @property
     def title(self) -> str:
         extra = ", nvme" if self.nvme else ""
+        extra += f", cpu={self.cpu}" if self.cpu else ""
         return f"{self.name} (smp={self.smp}{extra}, k3 shell)"
 
 
@@ -55,6 +64,37 @@ SCENARIOS = {
     "k3-nvme-1": Scenario("k3-nvme-1", 1, nvme=True),
     "k3-nvme-2": Scenario("k3-nvme-2", 2, nvme=True),
     "k3-nvme-8": Scenario("k3-nvme-8", 8, nvme=True),
+    "k3-v-256": Scenario(
+        "k3-v-256",
+        16,
+        cpu="rv64,v=true,vlen=256",
+        commands=(
+            ("aicore; echo AI_RUN1_DONE", r"(?m)^AI_RUN1_DONE\s*$"),
+            ("ai /tests/aicore; echo AI_RUN2_DONE", r"(?m)^AI_RUN2_DONE\s*$"),
+        ),
+        required=(
+            r"AI_OK .*vlenb=32",
+            r"AI_DONE cpu=[0-7]",
+            r"BENCH dot8 ",
+            r"BENCH fma32 ",
+        ),
+    ),
+    "k3-v-1024": Scenario(
+        "k3-v-1024",
+        16,
+        cpu="rv64,v=true,vlen=1024",
+        commands=(
+            ("aicore; echo AI_RUN1_DONE", r"(?m)^AI_RUN1_DONE\s*$"),
+            ("ai /tests/aicore; echo AI_RUN2_DONE", r"(?m)^AI_RUN2_DONE\s*$"),
+            ("aipreempt; echo AI_RUN3_DONE", r"(?m)^AI_RUN3_DONE\s*$"),
+        ),
+        required=(
+            r"AI_OK .*vlenb=128",
+            r"AI_DONE cpu=(8|9|10|11|12|13|14|15)",
+            r"PREEMPT_DONE .*ok=1",
+            r"BENCH dot8 ",
+        ),
+    ),
 }
 ALIASES = {
     "all": [
@@ -64,7 +104,8 @@ ALIASES = {
         "k3-nvme-1",
         "k3-nvme-2",
         "k3-nvme-8",
-    ]
+    ],
+    "v": ["k3-v-256", "k3-v-1024"],
 }
 
 
@@ -174,16 +215,21 @@ def run_scenario(
             "QEMU_SMP": str(scenario.smp),
         }
     )
+    if scenario.cpu:
+        env["QEMU_CPU"] = scenario.cpu
     header = (
         f"scenario: {scenario.name}\n"
         f"platform: k3\n"
         f"mode: shell\n"
         f"smp: {scenario.smp}\n"
         f"nvme: {scenario.nvme}\n"
+        f"cpu: {scenario.cpu}\n"
     )
     command = [str(RUN), "--smp", str(scenario.smp), "--out", str(out), "--timeout", "0"]
     if scenario.nvme:
         command.append("--nvme")
+    if scenario.cpu:
+        command.extend(["--cpu", scenario.cpu])
     with QemuSession(
         command,
         cwd=ROOT,
@@ -208,10 +254,16 @@ def run_scenario(
                 session.wait_for(
                     r"(?m)^M5_NVME:alien k3 nvme mount ok\s*$", args.command_timeout
                 )
+            for shell_command, pattern in scenario.commands:
+                session.send(shell_command)
+                session.wait_for(pattern, args.command_timeout * 4)
             session.send("echo M3_K3_OK")
             session.wait_for(r"(?m)^M3_K3_OK\s*$", args.command_timeout)
             text = session.text()
-            for failure in ("Kernel panic", "panicked at"):
+            for pattern in scenario.required:
+                if not re.search(pattern, text, re.M):
+                    raise RuntimeError(f"missing {pattern!r} in serial output")
+            for failure in ("Kernel panic", "panicked at", "AI_FAIL"):
                 if failure in text:
                     raise RuntimeError(f"found {failure!r} in serial output")
             session.save_log(log_path, header + "result: PASS\n\n")

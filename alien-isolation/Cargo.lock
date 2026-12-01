@@ -65,6 +65,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aicore"
+version = "0.1.0"
+dependencies = [
+ "Mstd",
+]
+
+[[package]]
+name = "aipreempt"
+version = "0.1.0"
+dependencies = [
+ "Mstd",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -169,7 +169,7 @@ if [ "$K3_MODE" = "shell" ]; then
         cd "$ALIEN_DIR"
         RUSTFLAGS="-C link-arg=-T$ALIEN_DIR/user/apps/linker.ld" \
             cargo build --release -p init -p ai -p whereami -p vstate -p vbind \
-                --target "$TARGET"
+                -p aicore -p aipreempt --target "$TARGET"
     ) > "$OUT_DIR/init.log" 2>&1
 else
     echo "[2/6] diagnostic mode: skip user init"
@@ -190,8 +190,11 @@ else
     cp "$USER_BINARIES/whereami" "$OUT_DIR/initrd/tests/whereami"
     cp "$USER_BINARIES/vstate" "$OUT_DIR/initrd/tests/vstate"
     cp "$USER_BINARIES/vbind" "$OUT_DIR/initrd/tests/vbind"
+    cp "$USER_BINARIES/aicore" "$OUT_DIR/initrd/tests/aicore"
+    cp "$USER_BINARIES/aipreempt" "$OUT_DIR/initrd/tests/aipreempt"
     chmod +x "$OUT_DIR/initrd/tests/ai" "$OUT_DIR/initrd/tests/whereami" \
-        "$OUT_DIR/initrd/tests/vstate" "$OUT_DIR/initrd/tests/vbind"
+        "$OUT_DIR/initrd/tests/vstate" "$OUT_DIR/initrd/tests/vbind" \
+        "$OUT_DIR/initrd/tests/aicore" "$OUT_DIR/initrd/tests/aipreempt"
     cp "$ALIEN_DIR/user/bin/bash" "$OUT_DIR/initrd/bin/bash"
     ln -sf bash "$OUT_DIR/initrd/bin/sh"
 fi

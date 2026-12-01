@@ -13,6 +13,8 @@ Scenarios:
     ai-reject   reject A100 binding on an 8-hart build
     vstate      RVV state survives context switches on X100 and A100
     vbind       reject cross-class migration after vector use
+    ai-core     standard RVV compute and benchmark on X100 and A100
+    ai-preempt  timer preemption of two vector tasks sharing one A100 hart
     storage-read    read /mnt/HELLO.TXT through the SD/FAT stack
     pcie-fallback   require Link down handling and the SD fallback
     storage-write   write, reconnect, verify and remove a test file
@@ -99,6 +101,9 @@ class Phase:
     pre_commands: tuple[str, ...] = ()
     post_commands: tuple[str, ...] = ()
     required: tuple[str, ...] = ()
+    forbidden: tuple[str, ...] = ()
+    # Regexes with one capture group; every distinct match must be equal.
+    agree: tuple[str, ...] = ()
     post_wait: float = 6.0
     boot_timeout: int = 150
     timeout: int = 700
@@ -272,6 +277,66 @@ SCENARIOS["vbind"] = Scenario(
                 r"VBIND_REJECT cpu=(8|9|10|11|12|13|14|15) ret=-22",
             ),
             post_wait=8.0,
+            boot_timeout=180,
+            timeout=900,
+        ),
+    ),
+)
+
+SCENARIOS["ai-core"] = Scenario(
+    name="ai-core",
+    description="standard RVV compute and benchmark on X100 and A100",
+    build=BuildSpec("shell", 16),
+    phases=(
+        Phase(
+            "compute",
+            SHELL,
+            post_commands=(
+                "aicore",
+                "ai /tests/aicore",
+            ),
+            required=(
+                r"AI_OK .*vlenb=32",
+                r"AI_OK .*vlenb=128",
+                r"AI_DONE cpu=[0-7]",
+                r"AI_DONE cpu=(8|9|10|11|12|13|14|15)",
+                r"BENCH dot8 ",
+                r"BENCH fma32 ",
+                r"BENCH dot8_scalar ",
+            ),
+            forbidden=(
+                r"AI_FAIL",
+                r"AI_PIN_FAILED",
+                r"panicked at",
+            ),
+            agree=(r"AI_OK sum8=(-?\d+)",),
+            post_wait=25.0,
+            boot_timeout=180,
+            timeout=900,
+        ),
+    ),
+)
+
+SCENARIOS["ai-preempt"] = Scenario(
+    name="ai-preempt",
+    description="timer preemption of two vector tasks sharing one A100 hart",
+    build=BuildSpec("shell", 16),
+    phases=(
+        Phase(
+            "preempt",
+            SHELL,
+            post_commands=("ai /tests/aipreempt",),
+            required=(
+                r"PREEMPT_PID .*cpu=(8|9|10|11|12|13|14|15)",
+                r"PREEMPT_DONE cpu=(8|9|10|11|12|13|14|15).*ok=1",
+            ),
+            forbidden=(
+                r"PREEMPT_DONE .*ok=0",
+                r"PREEMPT_PIN_FAILED",
+                r"PREEMPT_FORK_FAILED",
+                r"panicked at",
+            ),
+            post_wait=25.0,
             boot_timeout=180,
             timeout=900,
         ),
@@ -492,11 +557,22 @@ def boot_phase(
     runner_log = log_path.with_suffix(".runner.log")
     runner_log.write_text(result.stdout + result.stderr)
     text = read_log(log_path) + "\n" + result.stdout + "\n" + result.stderr
-    missing = tuple(
-        pattern for pattern in phase.required if not re.search(pattern, text, re.M)
+    problems = tuple(
+        f"missing {pattern}"
+        for pattern in phase.required
+        if not re.search(pattern, text, re.M)
     )
+    problems += tuple(
+        f"forbidden {pattern}"
+        for pattern in phase.forbidden
+        if re.search(pattern, text, re.M)
+    )
+    for pattern in phase.agree:
+        values = re.findall(pattern, text, re.M)
+        if len(values) < 2 or len(set(values)) != 1:
+            problems += (f"disagreement {pattern}: {values}",)
     marker_seen = result.returncode == 0
-    return marker_seen, missing, text
+    return marker_seen, problems, text
 
 
 def run_phase(
@@ -514,16 +590,16 @@ def run_phase(
             f"  phase {phase.name}: attempt {attempt}/{args.attempts}",
             flush=True,
         )
-        marker_seen, missing, text = boot_phase(
+        marker_seen, problems, text = boot_phase(
             scenario, phase, log_path, args.board
         )
-        if marker_seen and not missing:
+        if marker_seen and not problems:
             print(f"  phase {phase.name}: PASS ({log_path})", flush=True)
             return
-        if marker_seen and missing:
-            detail = ", ".join(missing)
+        if marker_seen and problems:
+            detail = ", ".join(problems)
             raise RuntimeError(
-                f"{scenario.name}/{phase.name}: missing {detail}; log: {log_path}"
+                f"{scenario.name}/{phase.name}: {detail}; log: {log_path}"
             )
         transient = bool(TRANSIENT.search(text))
         if attempt < args.attempts:
