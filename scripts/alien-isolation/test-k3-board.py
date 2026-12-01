@@ -17,6 +17,7 @@ Scenarios:
     ai-preempt  timer preemption of two vector tasks sharing one A100 hart
     ime-core    hand-encoded SpacemiT IME int8 GEMM on A100
     ime-types   hand-encoded IME int4 and FP16 GEMM on A100
+    ime-par     8 A100 harts running int4 GEMM in parallel
     storage-read    read /mnt/HELLO.TXT through the SD/FAT stack
     pcie-fallback   require Link down handling and the SD fallback
     storage-write   write, reconnect, verify and remove a test file
@@ -403,6 +404,35 @@ SCENARIOS["ime-types"] = Scenario(
             ),
             counts=((r"IME_BENCH", 4),),
             post_wait=25.0,
+            boot_timeout=180,
+            timeout=900,
+        ),
+    ),
+)
+
+SCENARIOS["ime-par"] = Scenario(
+    name="ime-par",
+    description="8 A100 harts running int4 GEMM in parallel",
+    build=BuildSpec("shell", 16),
+    phases=(
+        Phase(
+            "parallel",
+            SHELL,
+            post_commands=("ai /tests/imepar",),
+            required=(
+                r"PAR_SINGLE ",
+                r"PAR_CHILD .*code=0",
+                r"PAR_DONE .*bad=0 ok=1",
+            ),
+            forbidden=(
+                r"PAR_FAIL",
+                r"PAR_SKIP",
+                r"PAR_PIN_FAILED",
+                r"PAR_FORK_FAIL",
+                r"panicked at",
+            ),
+            counts=((r"PAR_CHILD", 5),),
+            post_wait=30.0,
             boot_timeout=180,
             timeout=900,
         ),
