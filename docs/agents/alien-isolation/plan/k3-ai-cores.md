@@ -1,7 +1,7 @@
 # K3 AI 核心适配规划
 
 日期：2026-11-30
-状态：M7-0 到 M7-3 已完成，M8-0 已完成，M8-1 待开始
+状态：M7-0 到 M7-3 已完成，M8-0 与 M8-1a 已完成，M8-1b 待开始
 范围：把 SpacemiT K3 的 8 个 A100 核纳入 AlienOS `isolation`，先做到可启动、
 可识别、可绑定、可运行标准 RVV；IME2、TCM 与 60 TOPS 单独列项
 
@@ -34,7 +34,8 @@ M7 收尾后新增 M8，专门验证 A100 的 AI 指令路径：
 | 阶段 | 状态 | 目标 | 工作量 |
 |---|---|---|---|
 | M8-0 | 已完成 | 手写编码 IME int8 微内核与吞吐基线 | 1–2 天 |
-| M8-1 | 待开始 | int4、FP16/BF16、稀疏路径 | 2–3 天 |
+| M8-1a | 已完成 | int4 与 FP16 稠密路径 | 1–2 天 |
+| M8-1b | 待开始 | BF16、4:2 稀疏与 block scaling | 1–2 天 |
 | M8-2 | 待开始 | TCM 发现、映射与带宽 | 2–4 天 |
 | M8-3 | 待开始 | 8 hart 上的小 GEMM 并行 | 3–5 天 |
 | M8-4 | 单独立项 | 真实 AI 运行时 | — |
@@ -51,8 +52,12 @@ M7 到此收尾。M8-0 已进一步确认：IME int8 指令可以在 A100 用户
 `dot8` 的约 298 倍。记录见
 [`../testing/k3-ime-microkernel.md`](../testing/k3-ime-microkernel.md)。
 
-继续提升吞吐的下一个瓶颈是 int4/稀疏路径和多 hart 扩展；真实运行时仍
-需要单独立项。
+M8-1a 又补上了 int4 与 FP16：两者结果都与标量参考一致，int4 的 GEMM
+带载吞吐最高，FP16 最低；A100 默认 16 位浮点格式是 FP16，BF16 需要配置
+`MCPM`。记录见 [`../testing/k3-ime-data-types.md`](../testing/k3-ime-data-types.md)。
+
+继续提升吞吐的下一个瓶颈是 BF16、稀疏路径、多 hart 扩展和 TCM；真实
+运行时仍需要单独立项。
 
 ## 2. 硬件事实
 
@@ -397,24 +402,46 @@ RVV 单核吞吐约为 X100 的一半，标量约为六分之一。`aipreempt` �
 循环结构是下一个瓶颈。记录见
 [`../testing/k3-ime-microkernel.md`](../testing/k3-ime-microkernel.md)。
 
-### M8-1：IME2 数据类型
+### M8-1a：int4 与 FP16（已完成）
 
-目标：把 int4、FP16/BF16、4:2 稀疏和 block scaling 跑通。
+目标：在 int8 之外，把 int4 和 16 位浮点路径跑通。
 
 工作：
 
-1. 从规范第 8 章取出各指令编码，继续用 `.insn`。
-2. 先做 int4 稠密 GEMM，验证 8×32×8 tile 与打包布局。
-3. 再做 4:2 稀疏 int4，验证 mask 寄存器与 `imm2`。
-4. 最后做 FP16/BF16 到 FP32 的路径，以及 block scaling。
-5. 每种路径都要有标量参考、单 hart 峰值和带载吞吐。
+1. 从规范第 8 章取出编码，继续用 `.insn`。
+2. int4 稠密 GEMM，验证 8×32×8 tile 与 nibble 打包。
+3. FP16→FP32 GEMM，验证 8×8×8 tile。
+4. 用单 tile 探针判定硬件默认的 16 位浮点格式。
+5. 每种路径都有标量参考、单 hart 峰值和带载吞吐。
 
-验收：结果正确；给出每种数据类型相对 int8 的倍率；确认 60 TOPS 需要
-哪条路径和多少利用率。
+**完成情况（2026-12-01）**：int4 与 FP16 的 128³ GEMM 都与标量参考
+一致；FP16 的最大误差为 0 ppm。单 hart 结果：
+
+| 类型 | 峰值 | 128³ GEMM |
+|---|---|---|
+| int8 | 913–920 G MAC/s | 23.1–23.8 G MAC/s |
+| int4 | 451–460 G MAC/s | 43.9–45.6 G MAC/s |
+| FP16 | 90.9–91.8 G MAC/s | 12.0–12.2 G MAC/s |
+
+int4 的带载吞吐最高，因为 K=32，相同 MAC 数只需一半指令和一半 tile
+加载。A100 默认把 16 位浮点输入解释为 FP16；BF16 需要设置
+`MCPM.BF16=1`，当前没有找到该控制位的编程接口。记录见
+[`../testing/k3-ime-data-types.md`](../testing/k3-ime-data-types.md)。
+
+### M8-1b：BF16、稀疏与 block scaling（待开始）
+
+目标：补齐剩余数据类型。
+
+工作：
+
+1. 找到 `MCPM.BF16` 的 CSR 或厂商配置方式，跑通 BF16→FP32。
+2. 做 4:2 稀疏 int8/int4，验证 `v0/v1` mask 寄存器与 `imm2`。
+3. 做 `smt.vmadot.hp` 的 block scaling 路径。
+4. 每种路径都要有标量参考、单 hart 峰值和带载吞吐。
 
 ### M8-2：TCM 与 DMA
 
-目标：判断 GEMM 的 2.6% 峰值利用率是否由内存搬运限制。
+目标：判断 GEMM 的低峰值利用率（int8 约 2.6%）是否由内存搬运限制。
 
 工作：
 
@@ -464,7 +491,7 @@ RVV 单核吞吐约为 X100 的一半，标量约为六分之一。`aipreempt` �
 
 1. 目标是“A100 可用 + 标准 RVV”，还是“IME2 / 60 TOPS / 跑模型”？
 2. 是否有指定的 AI 工作负载，例如 llama.cpp、MNN 或自研 RVV 程序？
-3. M8-0 已完成；是否继续 M8-1（int4/FP16/稀疏）与 M8-2（TCM）？
+3. M8-0 与 M8-1a 已完成；是否继续 M8-1b（BF16/稀疏）与 M8-2（TCM）？
 
 ## 10. 参考资料
 

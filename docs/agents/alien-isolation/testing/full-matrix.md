@@ -181,3 +181,18 @@ X100 的 `vlenb` 为 32，A100 为 128。M7-1 的 `sched_setaffinity` /
 IME 指令在用户态直接可用，不需要改内核或固件。GEMM 的主要限制是 tile
 加载、指针运算和循环结构，而不是 IME 单元。详细编码、方法与限制见
 [`k3-ime-microkernel.md`](k3-ime-microkernel.md)。
+
+## 9. M8-1a int4 与 FP16
+
+| 项目 | 结果 |
+|---|---|
+| 板端 `ime-types` | 通过；int4 `sum=588601`，FP16 `max_ppm=0` |
+| int4 峰值 | 451–460 G MAC/s |
+| int4 128³ GEMM | 43.9–45.6 G MAC/s |
+| FP16 峰值 | 90.9–91.8 G MAC/s |
+| FP16 128³ GEMM | 12.0–12.2 G MAC/s |
+| 16 位浮点默认格式 | FP16；BF16 需要 `MCPM.BF16=1` |
+
+int4 的带载吞吐高于 int8，因为 K=32，相同 MAC 数只需一半指令与一半 tile
+加载。FP16 的峰值和带载吞吐都明显低于整数路径。详细编码与限制见
+[`k3-ime-data-types.md`](k3-ime-data-types.md)。

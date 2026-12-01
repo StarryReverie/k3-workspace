@@ -152,7 +152,9 @@ IME_DONE cpu=10 vlenb=128 ok=1
 
 ## 7. 边界
 
-- 只测了 int8 稠密路径，没有测 int4、FP16/BF16、稀疏和 block scaling。
+- 本文只测 int8 稠密路径；int4 与 FP16 见
+  [`k3-ime-data-types.md`](k3-ime-data-types.md)。BF16、稀疏和 block
+  scaling 仍未测。
 - 只用了单 hart，没有测 8 个 A100 的并行扩展和共享单元争用。
 - `peak_ilp4` 使用常驻寄存器的相同操作数，不代表真实负载。
 - GEMM 是朴素的 128³ tile 循环，没有展开、预打包、双缓冲或 TCM。
