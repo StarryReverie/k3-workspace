@@ -1,7 +1,7 @@
 # K3 AI 核心适配规划
 
 日期：2026-11-30
-状态：M7-0、M7-1、M7-2 已完成，M7-3 待开始
+状态：M7-0 到 M7-3 已完成，M7-4 待单独立项
 范围：把 SpacemiT K3 的 8 个 A100 核纳入 AlienOS `isolation`，先做到可启动、
 可识别、可绑定、可运行标准 RVV；IME2、TCM 与 60 TOPS 单独列项
 
@@ -26,14 +26,17 @@ A100 不是通过 MMIO 提交任务的加速器，而是可以直接运行 RISC-
 | M7-0 | 已完成 | 16 hart 诊断启动，确认 A100 可被 AlienOS 启动 | 0.5–1 天 |
 | M7-1 | 已完成 | 核类识别、默认掩码、AI 绑定接口 | 1–2 天 |
 | M7-2 | 已完成 | 向量上下文保存/恢复 | 2–4 天 |
-| M7-3 | 待开始 | AI 测试程序与板端回归 | 1–2 天 |
+| M7-3 | 已完成 | AI 测试程序、性能基线与板端回归 | 1–2 天 |
 | M7-4 | 单独立项 | IME2、TCM、DMA 与真实 AI 运行时 | — |
 
 M7-0 已确认 A100 可以通过 SBI HSM 启动，M7-1 已确认任务可以显式绑定到
-A100，M7-2 已确认 RVV 状态可以在 X100 与 A100 上跨 trap 保持。记录见
-[`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md) 与
-[`../testing/k3-vector-context.md`](../testing/k3-vector-context.md)。
-下一步是 M7-3。
+A100，M7-2 已确认 RVV 状态可以在 X100 与 A100 上跨 trap 保持，M7-3 已确认
+标准 RVV 计算在两类核上结果一致，且 A100 可以被定时器抢占。记录见
+[`../testing/k3-ai-cores.md`](../testing/k3-ai-cores.md)、
+[`../testing/k3-vector-context.md`](../testing/k3-vector-context.md) 与
+[`../testing/k3-ai-core-bench.md`](../testing/k3-ai-core-bench.md)。
+
+M7 到此收尾。继续提升 A100 吞吐需要进入 M7-4，单独立项。
 
 ## 2. 硬件事实
 
@@ -308,7 +311,8 @@ K3 shell 6 场景、板端 `storage-read` 均通过。记录见
 
 | 程序 | 状态 | 作用 |
 |---|---|---|
-| `aicore` | 待做 | 读取 `vlenb`，跑一段最小 RVV 计算 |
+| `aicore` | 完成 | 读取 `vlenb`，跑标准 RVV 计算并输出基线 |
+| `aipreempt` | 完成 | 两个向量任务共享一个 A100 hart，验证时间片抢占 |
 | `whereami` | M7-1 完成 | 打印 CPU 与亲和性掩码 |
 | `vstate` | M7-2 完成 | 写入独特向量值，主动让出，再校验值是否保持 |
 | `vbind` | M7-2 完成 | 使用向量后拒绝跨类绑定 |
@@ -323,12 +327,21 @@ K3 shell 6 场景、板端 `storage-read` 均通过。记录见
 | 场景 | 内容 |
 |---|---|
 | `ai-16` | 16 hart 诊断，断言 `K3_SMP_READY=16`（已完成） |
-| `ai-core` | `ai /tests/aicore`，断言 `vlenb=128`、`AI_OK`（待做） |
-| `ai-fallback` | 普通执行 `aicore`，断言 `vlenb=32`（待做） |
+| `ai-core` | 普通与 `ai` 各跑一次 `aicore`，断言 `vlenb=32`/`128`、`AI_OK`、`sum8` 一致（已完成） |
+| `ai-preempt` | `ai /tests/aipreempt`，断言 A100 上出现约 100 ms 抢占空档（已完成） |
 | `vstate` | 两个 RVV 任务交替，断言 `VSTATE_DONE`（已完成） |
 | `vbind` | 使用向量后跨类绑定返回 `EINVAL`（已完成） |
 
-`ai-*` 不放进默认 `all`，避免板端套件变慢；单独执行。
+`ai-*` 不放进默认 `all`，避免板端套件变慢；单独执行。规划中的
+`ai-fallback` 已合并进 `ai-core`，因为两者共用同一个 16 核镜像，合并后
+少一次板卡启动。
+
+**完成情况（2026-12-01）**：`aicore` 在 X100 与 A100 上得到相同的
+`sum8=-2237002`，浮点误差小于 1 ppm；四次启动的基线稳定。A100 的标准
+RVV 单核吞吐约为 X100 的一半，标量约为六分之一。`aipreempt` 在 A100 上
+观察到约 101 ms 的抢占空档。QEMU 新增 `k3-v-256` 与 `k3-v-1024` 两个
+`VLEN` 场景，均通过。详细方法与数据见
+[`../testing/k3-ai-core-bench.md`](../testing/k3-ai-core-bench.md)。
 
 ### M7-4：IME2、TCM 与真实运行时
 
@@ -369,7 +382,7 @@ K3 shell 6 场景、板端 `storage-read` 均通过。记录见
 
 1. 目标是“A100 可用 + 标准 RVV”，还是“IME2 / 60 TOPS / 跑模型”？
 2. 是否有指定的 AI 工作负载，例如 llama.cpp、MNN 或自研 RVV 程序？
-3. M7-0 到 M7-2 已完成；是否继续 M7-3 的 `aicore` 计算测试与性能基线？
+3. M7-0 到 M7-3 已完成；是否启动 M7-4 的 IME2 工具链、TCM/DMA 与运行时？
 
 ## 9. 参考资料
 

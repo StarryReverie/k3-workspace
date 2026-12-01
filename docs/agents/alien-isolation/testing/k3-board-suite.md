@@ -26,14 +26,16 @@ SD/FAT 读取、PCIe 降级与可选写测试固化成可重复场景。脚本�
 | `ai-reject` | shell smp=2 | 8 核构建拒绝 A100 掩码 |
 | `vstate` | shell smp=16 | X100/A100 的 RVV 状态跨调度保持 |
 | `vbind` | shell smp=16 | 使用向量后跨类绑定被拒绝 |
+| `ai-core` | shell smp=16 | 标准 RVV 计算、跨核类结果一致与性能基线 |
+| `ai-preempt` | shell smp=16 | A100 上两个向量任务的定时器抢占 |
 | `storage-read` | shell smp=2 | 通过 SD/FAT 读取 `/mnt/HELLO.TXT` |
 | `pcie-fallback` | shell smp=2 | Port0 Link down、跳过 NVMe、SD 回退 |
 | `storage-write` | shell smp=2，写 feature | 写入、重连后读取、`fatrm` 删除 |
 | `all` | 多个 | `diag-2`、`shell-2`、`shell-8`、`storage-read`、`pcie-fallback` |
 
 `storage-write` 会修改 SD 卡，必须显式传 `--allow-sd-write`，不在 `all` 中。
-`ai-16`、`ai-bind`、`ai-reject`、`vstate`、`vbind` 依赖 16 核、A100
-或 RVV，也单独执行。
+`ai-16`、`ai-bind`、`ai-reject`、`vstate`、`vbind`、`ai-core`、
+`ai-preempt` 依赖 16 核、A100 或 RVV，也单独执行。
 
 ## 使用
 
@@ -54,6 +56,9 @@ nix develop
 
 # RVV 上下文与迁移限制
 ./scripts/alien-isolation/test-k3-board.py --build vstate vbind
+
+# 标准 RVV 计算基线与 A100 抢占
+./scripts/alien-isolation/test-k3-board.py --build ai-core ai-preempt
 
 # 使用已有镜像跑完整只读套件
 ./scripts/alien-isolation/test-k3-board.py --no-build all
@@ -130,6 +135,8 @@ U-Boot `fatrm`。长命令行在串口行编辑下可能出现字符损坏，因
 | `ai-reject` | 通过 | 8 核镜像返回 `AI_BIND_FAILED ret=-22` |
 | `vstate` | 通过 | X100 `vlenb=32`，A100 `vlenb=128` |
 | `vbind` | 通过 | 使用向量后跨类绑定返回 `-22` |
+| `ai-core` | 通过 | 两类核 `sum8` 一致，基线稳定 |
+| `ai-preempt` | 通过 | A100 抢占空档约 101 ms |
 | `shell-8` | 通过 | 首次遇到瞬时错误，第二次通过 |
 | `storage-read` | 通过 | 读取 `HELLO.TXT`，后续复跑有一次重试 |
 | `pcie-fallback` | 通过 | 首次 `CMD8`/`EQOS`/WebSocket 重置，第二次通过 |

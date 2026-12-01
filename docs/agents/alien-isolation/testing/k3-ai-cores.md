@@ -225,5 +225,6 @@ WHEREAMI cpu=10 mask=0xff00
 ## 9. 下一步
 
 M7-2 已完成，记录见 [`k3-vector-context.md`](k3-vector-context.md)。
-下一步是 M7-3：`aicore` 标准 RVV 计算测试与性能基线。完整规划见
-[`../plan/k3-ai-cores.md`](../plan/k3-ai-cores.md)。
+M7-3 也已完成：标准 RVV 计算、A100 抢占与性能基线记录见
+[`k3-ai-core-bench.md`](k3-ai-core-bench.md)。M7 到此收尾，IME2 等
+内容需要单独立项，完整规划见 [`../plan/k3-ai-cores.md`](../plan/k3-ai-cores.md)。

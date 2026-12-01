@@ -129,7 +129,7 @@ shell、SD 读取、PCIe 降级与可选写；本次 `diag-2`、`shell-8`、
 `storage-read`、`pcie-fallback`、`storage-write` 均通过，已知会话抖动由
 脚本重试。记录见 [`k3-board-suite.md`](k3-board-suite.md)。
 
-## 7. M7-0 到 M7-2 AI 核心诊断、绑定与向量
+## 7. M7-0 到 M7-3 AI 核心诊断、绑定、向量与计算
 
 2026-11-30 增加 `K3_SMP=16` 诊断路径，确认 A100 可以被 AlienOS 启动：
 
@@ -140,12 +140,26 @@ shell、SD 读取、PCIe 降级与可选写；本次 `diag-2`、`shell-8`、
 | 板端 `ai-reject` | 通过；8 核镜像返回 `AI_BIND_FAILED ret=-22` |
 | 板端 `vstate` | 通过；X100 `vlenb=32`，A100 `vlenb=128` |
 | 板端 `vbind` | 通过；使用向量后跨类绑定返回 `EINVAL` |
+| 板端 `ai-core` | 通过；`sum8=-2237002` 在两类核一致 |
+| 板端 `ai-preempt` | 通过；A100 抢占空档约 101 ms |
 | 板端 `diag-2` | 通过 |
 | 板端 `shell-2` | 通过 |
-| 板端 `storage-read` | 通过（瞬时重试后） |
+| 板端 `storage-read` | 通过（M7-2 记录；M7-3 本轮跳过） |
 | QEMU K3 `k3-1/2/8` | 3/3 |
 | QEMU 基线 8 场景 | 8/8 |
 | K3 shell QEMU `1/2/8` + NVMe | 6/6 |
+| QEMU `k3-v-256/1024` | 2/2 |
+
+板端标准 RVV 基线（单核，100 ms 窗口）：
+
+| 内核 | X100 | A100 |
+|---|---|---|
+| `dot8` | 6.22 G MAC/s | 3.07 G MAC/s |
+| `fma32` | 1.64 GFLOP/s | 0.84 GFLOP/s |
+| `dot8_scalar` | 0.80 G MAC/s | 0.13 G MAC/s |
+
+详细方法、原始输出与限制见
+[`k3-ai-core-bench.md`](k3-ai-core-bench.md)。
 
 X100 的 `vlenb` 为 32，A100 为 128。M7-1 的 `sched_setaffinity` /
 `getcpu` 与 `ai`/`whereami` 记录与命令见

@@ -169,5 +169,6 @@ VSTATE_DONE cpu=12 vlenb=128
 
 ## 6. 下一步
 
-M7-3：`aicore` 标准 RVV 计算测试、A100 性能基线、板端场景整合与文档收尾。
-完整规划见 [`../plan/k3-ai-cores.md`](../plan/k3-ai-cores.md)。
+M7-3 已完成：标准 RVV 计算、A100 性能基线与抢占验证记录见
+[`k3-ai-core-bench.md`](k3-ai-core-bench.md)。完整规划见
+[`../plan/k3-ai-cores.md`](../plan/k3-ai-cores.md)。
