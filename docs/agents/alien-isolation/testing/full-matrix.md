@@ -196,3 +196,16 @@ IME 指令在用户态直接可用，不需要改内核或固件。GEMM 的主�
 int4 的带载吞吐高于 int8，因为 K=32，相同 MAC 数只需一半指令与一半 tile
 加载。FP16 的峰值和带载吞吐都明显低于整数路径。详细编码与限制见
 [`k3-ime-data-types.md`](k3-ime-data-types.md)。
+
+## 10. M8-3 8 hart int4 GEMM
+
+| 项目 | 结果 |
+|---|---|
+| 板端 `ime-par` | 通过；8 个子任务全部 `code=0` |
+| 单 hart | 45.4–45.8 G MAC/s |
+| 8 hart 合计 | 324–328 G MAC/s |
+| 扩展比 | 7.07×–7.21× |
+| 每 hart 有效吞吐 | 约 40.5–41.0 G MAC/s |
+
+计时包含 fork 与启动开销。详细方法、日志与限制见
+[`k3-ime-parallel.md`](k3-ime-parallel.md)。

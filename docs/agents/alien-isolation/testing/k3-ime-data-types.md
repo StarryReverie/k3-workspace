@@ -9,7 +9,8 @@
 [`k3-ai-core-bench.md`](k3-ai-core-bench.md)
 
 本文记录 M8-1 的第一部分：在手写编码的 IME 路径上加入 int4 与 FP16，
-校验结果并测量单 hart 吞吐。稀疏路径和 BF16 尚未完成。
+校验结果并测量单 hart 吞吐。稀疏路径和 BF16 尚未完成。多 hart 扩展见
+[`k3-ime-parallel.md`](k3-ime-parallel.md)。
 
 ## 1. 结论
 
