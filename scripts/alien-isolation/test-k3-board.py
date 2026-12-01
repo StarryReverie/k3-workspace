@@ -15,6 +15,7 @@ Scenarios:
     vbind       reject cross-class migration after vector use
     ai-core     standard RVV compute and benchmark on X100 and A100
     ai-preempt  timer preemption of two vector tasks sharing one A100 hart
+    ime-core    hand-encoded SpacemiT IME int8 GEMM on A100
     storage-read    read /mnt/HELLO.TXT through the SD/FAT stack
     pcie-fallback   require Link down handling and the SD fallback
     storage-write   write, reconnect, verify and remove a test file
@@ -104,6 +105,8 @@ class Phase:
     forbidden: tuple[str, ...] = ()
     # Regexes with one capture group; every distinct match must be equal.
     agree: tuple[str, ...] = ()
+    # (regex, minimum number of matches) pairs.
+    counts: tuple[tuple[str, int], ...] = ()
     post_wait: float = 6.0
     boot_timeout: int = 150
     timeout: int = 700
@@ -343,6 +346,38 @@ SCENARIOS["ai-preempt"] = Scenario(
     ),
 )
 
+SCENARIOS["ime-core"] = Scenario(
+    name="ime-core",
+    description="hand-encoded SpacemiT IME int8 GEMM on A100",
+    build=BuildSpec("shell", 16),
+    phases=(
+        Phase(
+            "ime",
+            SHELL,
+            post_commands=("ai /tests/imecore",),
+            required=(
+                # The UART occasionally replaces a space with a stray byte.
+                r"IME_CORE\W+cpu=(8|9|10|11|12|13|14|15)",
+                r"vlenb=128",
+                r"IME_GEMM .*bad=0",
+                r"macs_s=",
+                r"mib_s=",
+                r"IME_DONE .*ok=1",
+            ),
+            counts=((r"IME_BENCH", 3),),
+            forbidden=(
+                r"IME_FAIL",
+                r"IME_SKIP",
+                r"IME_PIN_FAILED",
+                r"panicked at",
+            ),
+            post_wait=20.0,
+            boot_timeout=180,
+            timeout=900,
+        ),
+    ),
+)
+
 SCENARIOS["storage-write"] = Scenario(
     name="storage-write",
     description="write, reconnect, verify and remove /mnt/SDWRITE.TXT",
@@ -571,6 +606,10 @@ def boot_phase(
         values = re.findall(pattern, text, re.M)
         if len(values) < 2 or len(set(values)) != 1:
             problems += (f"disagreement {pattern}: {values}",)
+    for pattern, minimum in phase.counts:
+        found = len(re.findall(pattern, text, re.M))
+        if found < minimum:
+            problems += (f"count({pattern})={found} < {minimum}",)
     marker_seen = result.returncode == 0
     return marker_seen, problems, text
 

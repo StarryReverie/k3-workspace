@@ -9,6 +9,7 @@ members = [
     "user/apps/vbind",
     "user/apps/aicore",
     "user/apps/aipreempt",
+    "user/apps/imecore",
     "base/*",
     "tools/*",
     "rvfs-ref/*",
