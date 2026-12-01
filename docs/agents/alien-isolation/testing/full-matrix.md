@@ -164,3 +164,20 @@ shell、SD 读取、PCIe 降级与可选写；本次 `diag-2`、`shell-8`、
 X100 的 `vlenb` 为 32，A100 为 128。M7-1 的 `sched_setaffinity` /
 `getcpu` 与 `ai`/`whereami` 记录与命令见
 [`k3-ai-cores.md`](k3-ai-cores.md)。
+
+## 8. M8-0 IME int8 微内核
+
+2026-12-01 在 A100 上执行手写编码的 `smt.vmadot`：
+
+| 项目 | 结果 |
+|---|---|
+| 板端 `ime-core` | 通过；`IME_GEMM sum=4952969` 与标量一致 |
+| `peak_dep` | 226–229 G MAC/s |
+| `peak_ilp4` | 913–920 G MAC/s（约 1.8 TOPS / hart） |
+| 128³ GEMM | 23.1–23.8 G MAC/s |
+| 相对标准 RVV `dot8` | ILP4 约 298×，GEMM 约 7.8× |
+| GEMM / ILP4 峰值 | 约 2.6% |
+
+IME 指令在用户态直接可用，不需要改内核或固件。GEMM 的主要限制是 tile
+加载、指针运算和循环结构，而不是 IME 单元。详细编码、方法与限制见
+[`k3-ime-microkernel.md`](k3-ime-microkernel.md)。

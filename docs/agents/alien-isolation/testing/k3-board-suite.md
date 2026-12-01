@@ -28,6 +28,7 @@ SD/FAT 读取、PCIe 降级与可选写测试固化成可重复场景。脚本�
 | `vbind` | shell smp=16 | 使用向量后跨类绑定被拒绝 |
 | `ai-core` | shell smp=16 | 标准 RVV 计算、跨核类结果一致与性能基线 |
 | `ai-preempt` | shell smp=16 | A100 上两个向量任务的定时器抢占 |
+| `ime-core` | shell smp=16 | 手写编码 IME int8 GEMM、正确性与吞吐 |
 | `storage-read` | shell smp=2 | 通过 SD/FAT 读取 `/mnt/HELLO.TXT` |
 | `pcie-fallback` | shell smp=2 | Port0 Link down、跳过 NVMe、SD 回退 |
 | `storage-write` | shell smp=2，写 feature | 写入、重连后读取、`fatrm` 删除 |
@@ -35,7 +36,7 @@ SD/FAT 读取、PCIe 降级与可选写测试固化成可重复场景。脚本�
 
 `storage-write` 会修改 SD 卡，必须显式传 `--allow-sd-write`，不在 `all` 中。
 `ai-16`、`ai-bind`、`ai-reject`、`vstate`、`vbind`、`ai-core`、
-`ai-preempt` 依赖 16 核、A100 或 RVV，也单独执行。
+`ai-preempt`、`ime-core` 依赖 16 核、A100、RVV 或 IME，也单独执行。
 
 ## 使用
 
@@ -59,6 +60,9 @@ nix develop
 
 # 标准 RVV 计算基线与 A100 抢占
 ./scripts/alien-isolation/test-k3-board.py --build ai-core ai-preempt
+
+# IME int8 微内核
+./scripts/alien-isolation/test-k3-board.py --build ime-core
 
 # 使用已有镜像跑完整只读套件
 ./scripts/alien-isolation/test-k3-board.py --no-build all
@@ -137,6 +141,7 @@ U-Boot `fatrm`。长命令行在串口行编辑下可能出现字符损坏，因
 | `vbind` | 通过 | 使用向量后跨类绑定返回 `-22` |
 | `ai-core` | 通过 | 两类核 `sum8` 一致，基线稳定 |
 | `ai-preempt` | 通过 | A100 抢占空档约 101 ms |
+| `ime-core` | 通过 | `sum=4952969` 与标量一致；ILP4 约 914 G MAC/s |
 | `shell-8` | 通过 | 首次遇到瞬时错误，第二次通过 |
 | `storage-read` | 通过 | 读取 `HELLO.TXT`，后续复跑有一次重试 |
 | `pcie-fallback` | 通过 | 首次 `CMD8`/`EQOS`/WebSocket 重置，第二次通过 |

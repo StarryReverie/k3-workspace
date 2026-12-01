@@ -126,6 +126,8 @@ logs/tests/20261201-205737-alien-isolation-ai-core-compute-a1.log
 - 因此，A100 的价值不在直接跑标准 RVV 得到高吞吐。若目标是 60 TOPS 级别，
   必须使用 IME2，并配合 TCM/DMA 与厂商运行时；这与
   [`../plan/k3-ai-cores.md`](../plan/k3-ai-cores.md) 中 M7-4 的判断一致。
+- M8-0 已经补测 IME int8：单 hart ILP4 峰值约为标准 RVV `dot8` 的 298 倍，
+  见 [`k3-ime-microkernel.md`](k3-ime-microkernel.md)。
 
 这些数字不能与厂商标称值比较：厂商数字来自 IME2 矩阵单元，本文只测标准
 RVV 标量与向量指令。

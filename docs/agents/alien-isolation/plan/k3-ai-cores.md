@@ -1,7 +1,7 @@
 # K3 AI 核心适配规划
 
 日期：2026-11-30
-状态：M7-0 到 M7-3 已完成，M7-4 待单独立项
+状态：M7-0 到 M7-3 已完成，M8-0 已完成，M8-1 待开始
 范围：把 SpacemiT K3 的 8 个 A100 核纳入 AlienOS `isolation`，先做到可启动、
 可识别、可绑定、可运行标准 RVV；IME2、TCM 与 60 TOPS 单独列项
 
@@ -29,6 +29,16 @@ A100 不是通过 MMIO 提交任务的加速器，而是可以直接运行 RISC-
 | M7-3 | 已完成 | AI 测试程序、性能基线与板端回归 | 1–2 天 |
 | M7-4 | 单独立项 | IME2、TCM、DMA 与真实 AI 运行时 | — |
 
+M7 收尾后新增 M8，专门验证 A100 的 AI 指令路径：
+
+| 阶段 | 状态 | 目标 | 工作量 |
+|---|---|---|---|
+| M8-0 | 已完成 | 手写编码 IME int8 微内核与吞吐基线 | 1–2 天 |
+| M8-1 | 待开始 | int4、FP16/BF16、稀疏路径 | 2–3 天 |
+| M8-2 | 待开始 | TCM 发现、映射与带宽 | 2–4 天 |
+| M8-3 | 待开始 | 8 hart 上的小 GEMM 并行 | 3–5 天 |
+| M8-4 | 单独立项 | 真实 AI 运行时 | — |
+
 M7-0 已确认 A100 可以通过 SBI HSM 启动，M7-1 已确认任务可以显式绑定到
 A100，M7-2 已确认 RVV 状态可以在 X100 与 A100 上跨 trap 保持，M7-3 已确认
 标准 RVV 计算在两类核上结果一致，且 A100 可以被定时器抢占。记录见
@@ -36,7 +46,13 @@ A100，M7-2 已确认 RVV 状态可以在 X100 与 A100 上跨 trap 保持，M7-
 [`../testing/k3-vector-context.md`](../testing/k3-vector-context.md) 与
 [`../testing/k3-ai-core-bench.md`](../testing/k3-ai-core-bench.md)。
 
-M7 到此收尾。继续提升 A100 吞吐需要进入 M7-4，单独立项。
+M7 到此收尾。M8-0 已进一步确认：IME int8 指令可以在 A100 用户态直接执行，
+128³ GEMM 结果与标量参考一致；单 hart 峰值约 914 G MAC/s，是标准 RVV
+`dot8` 的约 298 倍。记录见
+[`../testing/k3-ime-microkernel.md`](../testing/k3-ime-microkernel.md)。
+
+继续提升吞吐的下一个瓶颈是 int4/稀疏路径和多 hart 扩展；真实运行时仍
+需要单独立项。
 
 ## 2. 硬件事实
 
@@ -143,8 +159,9 @@ binutils 2.46
 - `-march=rv64gcv_xsmtvdotii` 报 “unsupported non-standard extension”。
 - `smt.vmadot.hp` 等 IME2 助记符无法被当前汇编器识别。
 
-因此这一轮不把 IME2 编译链作为前置条件。需要 IME2 时，应单独引入支持
-`xsmtvdotii` 的 GCC/LLVM、预编译对象或厂商工具链。
+因此不能依赖助记符。M8-0 改用规范第 8 章的编码和通用 `.insn`，已经在
+A100 上执行成功；需要 int4、FP16/BF16 或稀疏路径时继续用同一方法，不必
+等待新的 GCC/LLVM。
 
 ### 3.6 板端 DTB 与厂商 DTS 不一致
 
@@ -355,7 +372,72 @@ RVV 单核吞吐约为 X100 的一半，标量约为六分之一。`aipreempt` �
 建议先在 Linux 上用 `/proc/set_ai_thread` 和厂商工具链验证板卡、模型和
 性能，再决定迁移范围。
 
-## 6. 总体验收
+## 6. M8：IME 路径
+
+### M8-0：手写编码 IME int8 微内核（已完成）
+
+目标：确认 A100 的 IME 指令能在 AlienOS 用户态执行，并得到第一份真实吞吐。
+
+工作：
+
+1. 用规范第 8 章的编码，以 `.insn r 0x2b, 3, 0x71, ...` 发射
+   `smt.vmadot vd, vs1, vs2, i8`。
+2. 按 A100 的 8×16×8 tile 打包 A 与 W^T。
+3. 实现 128³ int8 GEMM，与 i64 标量参考逐元素比较。
+4. 测三条路径：
+   - 单累加链的依赖延迟；
+   - 4 组独立累加器的发射吞吐；
+   - 带 tile 加载与写回的完整 GEMM。
+5. 板端新增 `ime-core` 场景。
+
+**完成情况（2026-12-01）**：指令在 A100 用户态直接可用，128³ GEMM 的
+`sum=4952969` 与标量一致。单 hart `peak_dep` 约 226–229 G MAC/s，
+`peak_ilp4` 约 913–920 G MAC/s，朴素 GEMM 约 23.1–23.8 G MAC/s。ILP4 峰值
+约为标准 RVV `dot8` 的 298 倍；GEMM 只有峰值的 2.6%，说明数据搬运和
+循环结构是下一个瓶颈。记录见
+[`../testing/k3-ime-microkernel.md`](../testing/k3-ime-microkernel.md)。
+
+### M8-1：IME2 数据类型
+
+目标：把 int4、FP16/BF16、4:2 稀疏和 block scaling 跑通。
+
+工作：
+
+1. 从规范第 8 章取出各指令编码，继续用 `.insn`。
+2. 先做 int4 稠密 GEMM，验证 8×32×8 tile 与打包布局。
+3. 再做 4:2 稀疏 int4，验证 mask 寄存器与 `imm2`。
+4. 最后做 FP16/BF16 到 FP32 的路径，以及 block scaling。
+5. 每种路径都要有标量参考、单 hart 峰值和带载吞吐。
+
+验收：结果正确；给出每种数据类型相对 int8 的倍率；确认 60 TOPS 需要
+哪条路径和多少利用率。
+
+### M8-2：TCM 与 DMA
+
+目标：判断 GEMM 的 2.6% 峰值利用率是否由内存搬运限制。
+
+工作：
+
+1. 从厂商内核源码和 DTB 确认 A100 scratchpad 的地址、大小和归属。
+2. 把 TCM 映射到用户地址空间，提供最小分配接口。
+3. 对比 L1/L2/TCM 三种放置下的 GEMM 吞吐。
+4. 如果能找到 DMA 控制器，再测异步搬运；否则先用 `vle/vse` 基线。
+
+验收：能说明 TCM 是否值得进入运行时数据路径。
+
+### M8-3：多 hart GEMM
+
+目标：从单 hart 扩到 8 个 A100 hart。
+
+工作：
+
+1. 按输出块切分 GEMM，每个 hart 独立计算。
+2. 处理亲和性、同步和结果汇总。
+3. 测 1/2/4/8 hart 的扩展效率。
+
+验收：给出扩展曲线，确认共享 L2 和 IME 单元是否成为瓶颈。
+
+## 7. 总体验收
 
 - 8 核构建保持现有行为，QEMU 与 K3 回归不退化。
 - `K3_SMP=16` 能启动全部 16 个 hart。
@@ -365,7 +447,7 @@ RVV 单核吞吐约为 X100 的一半，标量约为六分之一。`aipreempt` �
 - 不支持跨核类迁移时返回明确错误，不 panic。
 - 文档记录硬件事实、配置、测试结果和限制。
 
-## 7. 风险与边界
+## 8. 风险与边界
 
 | 风险 | 说明 | 处理 |
 |---|---|---|
@@ -378,13 +460,13 @@ RVV 单核吞吐约为 X100 的一半，标量约为六分之一。`aipreempt` �
 | 标准 RVV 性能低 | A100 的标量/普通向量并不快 | 首期只验证正确性，不承诺吞吐 |
 | 板端抖动 | 会话、CMD8、EQOS、WebSocket 等瞬时错误 | 沿用现有重试机制 |
 
-## 8. 待确认
+## 9. 待确认
 
 1. 目标是“A100 可用 + 标准 RVV”，还是“IME2 / 60 TOPS / 跑模型”？
 2. 是否有指定的 AI 工作负载，例如 llama.cpp、MNN 或自研 RVV 程序？
-3. M7-0 到 M7-3 已完成；是否启动 M7-4 的 IME2 工具链、TCM/DMA 与运行时？
+3. M8-0 已完成；是否继续 M8-1（int4/FP16/稀疏）与 M8-2（TCM）？
 
-## 9. 参考资料
+## 10. 参考资料
 
 - SpacemiT K3 Datasheet 与 Product Brief：
   <https://spacemit.com/community/document/info?lang=en&nodepath=hardware/key_stone/k3>

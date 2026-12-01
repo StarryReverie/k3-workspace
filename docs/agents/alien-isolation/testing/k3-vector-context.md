@@ -164,7 +164,8 @@ VSTATE_DONE cpu=12 vlenb=128
   的明确限制。
 - 跨类迁移限制基于 `vector_used`，只在任务真正触发过向量 trap 后生效。
 - QEMU 没有 A100，所有 QEMU 结果只验证机制，不验证 A100。
-- 尚未验证 IME2、TCM、DMA 或真实模型运行时。
+- IME int8 已由 M8-0 验证；int4、FP16/BF16、稀疏、TCM、DMA 与真实模型
+  运行时仍未验证。
 - A100 外部中断仍未单独初始化；向量测试只依赖 SBI timer 和 syscall。
 
 ## 6. 下一步
