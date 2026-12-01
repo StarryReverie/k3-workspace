@@ -16,6 +16,7 @@ Scenarios:
     ai-core     standard RVV compute and benchmark on X100 and A100
     ai-preempt  timer preemption of two vector tasks sharing one A100 hart
     ime-core    hand-encoded SpacemiT IME int8 GEMM on A100
+    ime-types   hand-encoded IME int4 and FP16 GEMM on A100
     storage-read    read /mnt/HELLO.TXT through the SD/FAT stack
     pcie-fallback   require Link down handling and the SD fallback
     storage-write   write, reconnect, verify and remove a test file
@@ -372,6 +373,36 @@ SCENARIOS["ime-core"] = Scenario(
                 r"panicked at",
             ),
             post_wait=20.0,
+            boot_timeout=180,
+            timeout=900,
+        ),
+    ),
+)
+
+SCENARIOS["ime-types"] = Scenario(
+    name="ime-types",
+    description="hand-encoded SpacemiT IME int4 and FP16 GEMM on A100",
+    build=BuildSpec("shell", 16),
+    phases=(
+        Phase(
+            "types",
+            SHELL,
+            post_commands=("ai /tests/imetypes",),
+            required=(
+                r"IME_CORE\W+cpu=(8|9|10|11|12|13|14|15)",
+                r"IME_INT4 .*bad=0",
+                r"IME_HALF .*bad=0",
+                r"mib_s=",
+                r"IME_DONE .*ok=1",
+            ),
+            forbidden=(
+                r"IME_FAIL",
+                r"IME_SKIP",
+                r"IME_PIN_FAILED",
+                r"panicked at",
+            ),
+            counts=((r"IME_BENCH", 4),),
+            post_wait=25.0,
             boot_timeout=180,
             timeout=900,
         ),

@@ -10,6 +10,7 @@ members = [
     "user/apps/aicore",
     "user/apps/aipreempt",
     "user/apps/imecore",
+    "user/apps/imetypes",
     "base/*",
     "tools/*",
     "rvfs-ref/*",
