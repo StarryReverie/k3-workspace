@@ -197,15 +197,18 @@ int4 的带载吞吐高于 int8，因为 K=32，相同 MAC 数只需一半指令
 加载。FP16 的峰值和带载吞吐都明显低于整数路径。详细编码与限制见
 [`k3-ime-data-types.md`](k3-ime-data-types.md)。
 
-## 10. M8-3 8 hart int4 GEMM
+## 10. M8-3 int4 GEMM 分块与扩展
 
 | 项目 | 结果 |
 |---|---|
-| 板端 `ime-par` | 通过；8 个子任务全部 `code=0` |
-| 单 hart | 45.4–45.8 G MAC/s |
-| 8 hart 合计 | 324–328 G MAC/s |
-| 扩展比 | 7.07×–7.21× |
-| 每 hart 有效吞吐 | 约 40.5–41.0 G MAC/s |
+| 板端 `ime-par` | 通过；三次独立启动，1/2/4/8 hart 全部 `bad=0` |
+| 单 hart 单累加器 | 45.2–46.6 G MAC/s |
+| 单 hart 4 路累加器 | 147.8–151.3 G MAC/s（3.2×） |
+| 单 hart 8 路累加器 | 59.4–64.9 G MAC/s（正确但更慢） |
+| 8 hart 合计 | 880.7–886.6 G MAC/s（约 1.77 TOPS 稠密 int4） |
+| 扩展比 | 5.82×–5.99× |
+| 4 hart 同 cluster | 477.7–480.5 G MAC/s |
+| 4 hart 跨 cluster | 535.7–543.5 G MAC/s |
 
-计时包含 fork 与启动开销。详细方法、日志与限制见
+计时已用管道栅栏排除 fork、COW 与校验。详细方法、日志与限制见
 [`k3-ime-parallel.md`](k3-ime-parallel.md)。

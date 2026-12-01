@@ -139,7 +139,7 @@ NVMe 与 PCIe 硬件验收暂缓后，当前可推进的工作不依赖带盘板
 3. 验证块域反复热替换的资源回收；必要时扩展 `sys_reload_domain`。
 4. 把域集合从 `cfg` 静态列表改为平台清单。
 5. 视需要补充 SD/FAT 写、以太网或 CI；K3 AI 核心 M7 已完成，M8-0/M8-1a
-   的 IME int8/int4/FP16 微内核与 M8-3 的 8 hart 并行也已跑通，16 hart、
+   的 IME int8/int4/FP16 微内核与 M8-3 的 4 路分块、8 hart 并行也已跑通，16 hart、
    绑定、RVV 上下文与 IME 基线可用，见 [`k3-ai-cores.md`](k3-ai-cores.md)。
 
 以下硬件工作等重新确认后再做：

@@ -30,7 +30,7 @@ SD/FAT 读取、PCIe 降级与可选写测试固化成可重复场景。脚本�
 | `ai-preempt` | shell smp=16 | A100 上两个向量任务的定时器抢占 |
 | `ime-core` | shell smp=16 | 手写编码 IME int8 GEMM、正确性与吞吐 |
 | `ime-types` | shell smp=16 | IME int4 与 FP16 GEMM、正确性与吞吐 |
-| `ime-par` | shell smp=16 | 8 个 A100 hart 并行 int4 GEMM |
+| `ime-par` | shell smp=16 | 4 路累加器 int4 GEMM 与 1/2/4/8 hart 扩展 |
 | `storage-read` | shell smp=2 | 通过 SD/FAT 读取 `/mnt/HELLO.TXT` |
 | `pcie-fallback` | shell smp=2 | Port0 Link down、跳过 NVMe、SD 回退 |
 | `storage-write` | shell smp=2，写 feature | 写入、重连后读取、`fatrm` 删除 |
@@ -152,7 +152,7 @@ U-Boot `fatrm`。长命令行在串口行编辑下可能出现字符损坏，因
 | `ai-preempt` | 通过 | A100 抢占空档约 101 ms |
 | `ime-core` | 通过 | `sum=4952969` 与标量一致；ILP4 约 914 G MAC/s |
 | `ime-types` | 通过 | int4 `sum=588601`；FP16 `max_ppm=0` |
-| `ime-par` | 通过 | 8 hart 扩展 7.07×–7.21× |
+| `ime-par` | 通过 | 单 hart 148–151 G；8 hart 881–887 G，扩展 5.8×–6.0× |
 | `shell-8` | 通过 | 首次遇到瞬时错误，第二次通过 |
 | `storage-read` | 通过 | 读取 `HELLO.TXT`，后续复跑有一次重试 |
 | `pcie-fallback` | 通过 | 首次 `CMD8`/`EQOS`/WebSocket 重置，第二次通过 |
