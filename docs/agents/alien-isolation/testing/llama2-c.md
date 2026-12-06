@@ -55,10 +55,13 @@ nix develop -c make -C alien-isolation/user/capps OUT=build/capps
 - 键为 `(inode, page index)`，页大小 4 KiB；
 - 状态为 `Loading/Ready/Failed`，同一页并发缺页时后到的任务睡眠，
   加载完成后统一唤醒，不会重复读盘；
-- 加载完成的帧由页缓存持有，用户映射使用非 owning 的
-  `FrameTracker::from_phy_range`，因此缓存页就是映射页，不再复制第二份；
+- 加载完成的帧由页缓存持有，用户映射使用非 owning 的 `CachedPageRef`
+  （内部为 `FrameTracker::from_phy_range`），因此缓存页就是映射页，
+  不再复制第二份；
 - 预算 32 MiB（8192 页）；只淘汰 `Ready` 且 `map_count == 0` 的页，
-  已映射的权重页保持常驻。
+  已映射的权重页保持常驻；
+- 映射持有 `CachedPageRef`，`Drop` 时递减 `map_count`，因此进程不调用
+  `munmap` 直接退出也会释放映射引用。
 
 ### 3.3 匿名页清零
 
@@ -89,8 +92,8 @@ nix develop -c make -C alien-isolation/user/capps OUT=build/capps
 - 文件映射只支持只读 `MAP_PRIVATE`；`MAP_SHARED`、写入、COW 未实现。
 - 页缓存位于 task 域，与 `cache_blk` 的块缓存是两层；`map_count` 只在映射时
   递增，尚未在 `munmap` 时递减，已映射页在进程退出后仍被钉住。
-- 进程退出时不会逐页递减 `map_count`，页缓存会把这些页保留到 task 域
-  卸载；进程内 `munmap` 已经会逐页释放并递减。
+- 映射引用由 `CachedPageRef` 的 `Drop` 释放，`munmap` 和进程退出都会
+  递减 `map_count`；仍缺少命中、未命中与淘汰统计。
 - 指令缺页仍按未处理异常 panic；只读数据映射不受影响。
 - 没有反向映射，缓存淘汰无法取消用户映射。
 - QEMU 的 `tok/s` 不可作为性能数据，需在板端重新测量。

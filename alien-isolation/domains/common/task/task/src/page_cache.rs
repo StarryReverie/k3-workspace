@@ -20,6 +20,8 @@ use basic::{
     AlienError, AlienResult,
 };
 use interface::InodeID;
+use memory_addr::PhysAddr;
+use ptable::PhysPage;
 use shared_heap::DVec;
 use spin::Lazy;
 
@@ -132,12 +134,56 @@ pub fn get_or_load(inode: InodeID, page_idx: u64, file: &ShimFile) -> AlienResul
     }
 }
 
-/// Drop one mapping reference. The frame stays cached, so a later fault on the
-/// same page maps it again without touching the disk.
-pub fn unmap(inode: InodeID, page_idx: u64) {
-    let mut cache = PAGE_CACHE.lock();
-    if let Some(page) = cache.pages.get_mut(&(inode, page_idx)) {
-        page.map_count = page.map_count.saturating_sub(1);
+/// A mapping reference to a cached page.
+///
+/// The cache owns the frame; this object borrows it for the lifetime of the
+/// `VmArea`. Dropping it releases the mapping reference, which covers both
+/// `munmap` and address-space teardown at process exit.
+#[derive(Debug)]
+pub struct CachedPageRef {
+    frame: FrameTracker,
+    inode: InodeID,
+    page_idx: u64,
+}
+
+impl CachedPageRef {
+    pub fn new(pa: usize, inode: InodeID, page_idx: u64) -> Self {
+        Self {
+            frame: FrameTracker::from_phy_range(pa..pa + FRAME_SIZE),
+            inode,
+            page_idx,
+        }
+    }
+}
+
+impl PhysPage for CachedPageRef {
+    fn phys_addr(&self) -> PhysAddr {
+        self.frame.start_phy_addr()
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        self.frame.as_slice_with(0)
+    }
+
+    fn as_mut_bytes(&mut self) -> &mut [u8] {
+        self.frame.as_mut_slice_with(0)
+    }
+
+    fn read_value_atomic(&self, offset: usize) -> usize {
+        self.frame.read_value_atomic(offset)
+    }
+
+    fn write_value_atomic(&mut self, offset: usize, value: usize) {
+        self.frame.write_value_atomic(offset, value);
+    }
+}
+
+impl Drop for CachedPageRef {
+    fn drop(&mut self) {
+        let mut cache = PAGE_CACHE.lock();
+        if let Some(page) = cache.pages.get_mut(&(self.inode, self.page_idx)) {
+            page.map_count = page.map_count.saturating_sub(1);
+        }
     }
 }
 

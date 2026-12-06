@@ -189,15 +189,13 @@ pub fn do_munmap(start: usize, len: usize) -> AlienResult<isize> {
     if region.start != start || len != region.len {
         return Err(AlienError::EINVAL);
     }
-    if let Some(file) = region.fd.clone() {
+    if region.fd.is_some() {
         // File-backed mappings are installed one page at a time, so unmapping
-        // the region start is not enough.
+        // the region start is not enough. Each VmArea drop releases its page
+        // cache reference.
         for page in (region.start..region.start + region.len).step_by(FRAME_SIZE) {
             if task.address_space.lock().query(page).is_ok() {
                 let _ = task.address_space.lock().unmap(page);
-                let page_idx = (region.offset as u64 + (page - region.start) as u64)
-                    / FRAME_SIZE as u64;
-                crate::page_cache::unmap(file.inode_id(), page_idx);
             }
         }
     } else {
@@ -258,13 +256,14 @@ pub fn do_load_page_fault(addr: usize) -> AlienResult<()> {
 
     let page_idx = (region.offset as u64 + (page - region.start) as u64) / FRAME_SIZE as u64;
     let pa = crate::page_cache::get_or_load(file.inode_id(), page_idx, &file)?;
-    // The page cache owns the frame; the mapping only borrows it.
-    let frame = FrameTracker::from_phy_range(pa..pa + FRAME_SIZE);
+    // The page cache owns the frame; this object only holds a mapping
+    // reference and releases it when the VmArea is dropped.
+    let frame = crate::page_cache::CachedPageRef::new(pa, file.inode_id(), page_idx);
 
     let area = VmArea::new(
         page..page + FRAME_SIZE,
         from_prot(region.prot),
-        vec![Box::new(FrameTrackerWrapper::from(frame))],
+        vec![Box::new(frame)],
     );
     task.address_space
         .lock()
