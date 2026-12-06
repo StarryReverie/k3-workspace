@@ -130,6 +130,19 @@ impl BlkDeviceDomain for NvmeDomain {
         Ok(data)
     }
 
+    fn read_blocks(&self, start: u32, _count: u16, mut data: DVec<u8>) -> AlienResult<DVec<u8>> {
+        let mut guard = self.inner.lock();
+        let Some(inner) = guard.as_mut() else {
+            return Err(AlienError::EIO);
+        };
+        let lba = inner.part.lba_offset + start as u64;
+        inner
+            .controller
+            .read_blocks(lba, data.as_mut_slice())
+            .map_err(|_| AlienError::EIO)?;
+        Ok(data)
+    }
+
     fn write_block(&self, _block: u32, _data: &DVec<u8>) -> AlienResult<usize> {
         Err(AlienError::EROFS)
     }
