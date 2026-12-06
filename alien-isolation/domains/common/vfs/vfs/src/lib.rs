@@ -42,7 +42,7 @@ use vfscore::{
 
 use crate::{
     epoll::EpollFile,
-    kfile::{page_cache_key_for_dentry, File, KernelFile},
+    kfile::{page_cache_key_for_dentry, File, KernelFile, OffsetGate},
     socket::SocketFile,
     tree::system_root_fs,
 };
@@ -64,6 +64,11 @@ mod tree;
 
 static NET_STACK_DOMAIN: Once<Arc<dyn NetDomain>> = Once::new();
 static VFS_MAP: RwLock<BTreeMap<InodeID, Arc<dyn File>>> = RwLock::new(BTreeMap::new());
+
+/// Serializes `O_APPEND` writes across independent open file descriptions.
+/// The per-file `OffsetGate` only orders operations on one description; two
+/// `open(..., O_APPEND)` handles need a shared gate to pick the same EOF.
+static APPEND_GATE: Lazy<OffsetGate> = Lazy::new(OffsetGate::default);
 
 static INODE_ID: Lazy<Arc<AtomicU64, CustomStorge>> =
     Lazy::new(|| storage::get_or_insert("inode_id", || AtomicU64::new(4)));
@@ -319,9 +324,10 @@ impl VfsDomain for VfsDomainImpl {
 
     fn vfs_write(&self, inode: InodeID, buf: &DVec<u8>, w_len: usize) -> AlienResult<usize> {
         let file = get_file(inode).unwrap();
-        if file.page_cache_key().is_none() {
+        let Some(gate) = file.offset_gate() else {
+            // Pipes, sockets and devices keep their own write semantics.
             return file.write(buf);
-        }
+        };
         let owned;
         let buf = if buf.len() != w_len {
             println_color!(31, "vfs_write: buf.len() != w_len");
@@ -330,11 +336,21 @@ impl VfsDomain for VfsDomainImpl {
         } else {
             buf
         };
-        let Some(gate) = file.offset_gate() else {
-            return file.write(buf);
+        // `O_APPEND` must place the data at the current end of file, not at
+        // the offset captured when this description was opened or last used.
+        // Two independent O_APPEND handles share the global gate so they see
+        // one another's extensions.
+        let _append_guard = if file.is_append() {
+            Some(APPEND_GATE.enter()?)
+        } else {
+            None
         };
         let _guard = gate.enter()?;
-        let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
+        let pos = if file.is_append() {
+            file.get_attr()?.st_size
+        } else {
+            file.get_pos().ok_or(AlienError::EINVAL)?
+        };
         let n = file.write_at(pos, buf)?;
         if n > 0 {
             invalidate_file_pages(&file, pos, n);

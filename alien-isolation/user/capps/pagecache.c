@@ -115,10 +115,41 @@ int main(void)
     close(fd);
     if (unlink(path) != 0)
         return fail("unlink", errno);
+
+    /* Two independent O_APPEND handles must place their data at the current
+     * EOF, not at the offset captured when each was opened. */
+    const char *append_path = "/tests/pappend.tmp";
+    int a1 = open(append_path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
+    if (a1 < 0)
+        return fail("append-open-1", errno);
+    int a2 = open(append_path, O_WRONLY | O_APPEND);
+    if (a2 < 0)
+        return fail("append-open-2", errno);
+    if (write(a1, "A", 1) != 1)
+        return fail("append-write-1", errno);
+    if (write(a2, "B", 1) != 1)
+        return fail("append-write-2", errno);
+    close(a1);
+    close(a2);
+
+    int ar = open(append_path, O_RDONLY);
+    if (ar < 0)
+        return fail("append-read-open", errno);
+    char appended[2] = {0, 0};
+    ssize_t an = read(ar, appended, sizeof(appended));
+    close(ar);
+    if (unlink(append_path) != 0)
+        return fail("append-unlink", errno);
+    if (an != 2 || appended[0] != 'A' || appended[1] != 'B') {
+        printf("C_PAGECACHE_FAIL append n=%ld data=%c%c\n", (long)an,
+               appended[0], appended[1]);
+        return 1;
+    }
+
     free(buf);
 
-    printf("C_PAGECACHE_OK fresh=%c mapped=%c after=%c\n", fresh, mapped,
-           after);
+    printf("C_PAGECACHE_OK fresh=%c mapped=%c after=%c append=%c%c\n", fresh,
+           mapped, after, appended[0], appended[1]);
     printf("C_PAGECACHE_DONE rc=0\n");
     return 0;
 }
