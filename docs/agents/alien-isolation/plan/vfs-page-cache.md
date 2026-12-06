@@ -177,6 +177,10 @@ resident_bytes`，通过 `VfsDomain::page_cache_stats` 返回，并由
 `/proc/pagecache` 以固定宽度文本导出。`procfs` 的文件通过
 `VfsFile::page_cacheable` 返回 `false`，避免动态内容被缓存后读不到新计数。
 
+`RootShimDentry::find` 现在会把查到的子 dentry 放进自己的缓存。此前同一
+路径每次打开都会得到新的 FS inode id，导致 `PageKey` 不稳定，同一文件的
+第二次 `read()` 仍然未命中。
+
 ## 5. 各路径
 
 ### mmap
