@@ -81,6 +81,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`plan/k3-ai-cores.md`](plan/k3-ai-cores.md) | K3 A100 AI 核心的硬件事实、研究发现与分阶段适配规划 |
 | [`plan/llm-prefetch.md`](plan/llm-prefetch.md) | 内存受限 LLM 推理的文件 mmap、页缓存预取、异步运行时与运行时移植规划 |
 | [`plan/vfs-page-cache.md`](plan/vfs-page-cache.md) | 文件页缓存从 task 域收敛到 VFS 域、read/mmap/预取共用与块层多块读规划 |
+| [`plan/pagecache-known-issues.md`](plan/pagecache-known-issues.md) | 页缓存剩余正确性问题与修复优先级 |
 
 新文档按主题放入子目录，不使用数字前缀。
 

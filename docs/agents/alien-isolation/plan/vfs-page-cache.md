@@ -352,6 +352,9 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | VFS 域堆 | 帧用 `FrameTracker`，不要塞进域堆 `DVec` |
 | `vfs2` | 默认 `ENOSYS`，后续按需补 |
 
+未关闭的正确性问题单独记录在
+[`pagecache-known-issues.md`](pagecache-known-issues.md)。
+
 ## 9. 待定决策
 
 1. 页缓存预算：当前仍是 32 MiB（8192 页），是否提高到 128 MiB 或按 RAM
