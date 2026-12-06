@@ -267,19 +267,45 @@ impl VfsDomain for VfsDomainImpl {
         if file.page_cache_key().is_none() {
             return file.read(buf);
         }
-        // Keep the position lookup, page-cache read and position update under
-        // one lock so concurrent reads on a shared fd cannot reuse the same
-        // offset.
         let Some(lock) = file.position_lock() else {
             return file.read(buf);
         };
-        let _guard = lock.lock();
-        let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
-        let (buf, n) = self.vfs_read_at(inode, pos, buf)?;
-        if !file.set_pos(pos + n as u64) {
-            return Err(AlienError::EINVAL);
+        // Reserve the byte range under the position lock, then do the I/O
+        // without holding a spin lock. Concurrent readers on a shared fd get
+        // disjoint ranges instead of reusing the same offset.
+        let (pos, want) = {
+            let _guard = lock.lock();
+            let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
+            let size = file.get_attr()?.st_size;
+            if pos >= size {
+                return Ok((buf, 0));
+            }
+            let want = min(buf.len(), (size - pos) as usize);
+            if !file.set_pos(pos + want as u64) {
+                return Err(AlienError::EINVAL);
+            }
+            (pos, want)
+        };
+
+        let res = self.vfs_read_at(inode, pos, buf);
+        match res {
+            Ok((buf, n)) => {
+                if n < want {
+                    let _guard = lock.lock();
+                    if let Some(current) = file.get_pos() {
+                        file.set_pos(current.saturating_sub((want - n) as u64));
+                    }
+                }
+                Ok((buf, n))
+            }
+            Err(err) => {
+                let _guard = lock.lock();
+                if let Some(current) = file.get_pos() {
+                    file.set_pos(current.saturating_sub(want as u64));
+                }
+                Err(err)
+            }
         }
-        Ok((buf, n))
     }
     fn vfs_write_at(
         &self,
@@ -310,14 +336,34 @@ impl VfsDomain for VfsDomainImpl {
         let Some(lock) = file.position_lock() else {
             return file.write(buf);
         };
-        let _guard = lock.lock();
-        let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
-        let res = file.write_at(pos, buf)?;
-        if !file.set_pos(pos + res as u64) {
-            return Err(AlienError::EINVAL);
+        let (pos, reserved) = {
+            let _guard = lock.lock();
+            let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
+            if !file.set_pos(pos + buf.len() as u64) {
+                return Err(AlienError::EINVAL);
+            }
+            (pos, buf.len())
+        };
+
+        match file.write_at(pos, buf) {
+            Ok(n) => {
+                if n < reserved {
+                    let _guard = lock.lock();
+                    if let Some(current) = file.get_pos() {
+                        file.set_pos(current.saturating_sub((reserved - n) as u64));
+                    }
+                }
+                invalidate_file_pages(&file, pos, n);
+                Ok(n)
+            }
+            Err(err) => {
+                let _guard = lock.lock();
+                if let Some(current) = file.get_pos() {
+                    file.set_pos(current.saturating_sub(reserved as u64));
+                }
+                Err(err)
+            }
         }
-        invalidate_file_pages(&file, pos, res);
-        Ok(res)
     }
     fn vfs_flush(&self, inode: InodeID) -> AlienResult<()> {
         let file = get_file(inode).unwrap();

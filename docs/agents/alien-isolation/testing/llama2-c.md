@@ -191,8 +191,8 @@ madvise(addr, len, MADV_WILLNEED)
   永久睡眠；
 - `Failed` 页在下一次 `get_or_load` 时移除并重试，LRU 也优先淘汰 `Failed`
   条目；
-- `vfs_read`/`vfs_write` 在 `KernelFile` 的 `pos_lock` 下完成“取偏移 →
-  读写 → 更新偏移”，`dup` 共享同一把锁；
+- `vfs_read`/`vfs_write` 在 `KernelFile` 的 `pos_lock` 下预留偏移范围，
+  I/O 期间不持自旋锁；短读或错误时回退未使用的部分；
 - `mprotect` 只对已映射页调用 `protect`；未映射文件页只更新 VMA 权限，
   避免把未使用的 PTE 置为 present；
 - `mmap` 对文件映射的 `offset` 要求页对齐，和 Linux 一致；
@@ -236,6 +236,8 @@ madvise(addr, len, MADV_WILLNEED)
   观察到写入。
 - `invalidate` 遇到 `Loading` 页时只标记、不删除，加载完成后会重试；写与
   加载的极端并发下可能产生额外一次读盘。
+- 共享 fd 的偏移用“先预留、后 I/O”方式串行化；并发短读/错误与另一次
+  预留重叠时，回退可能略有偏差。
 - fatfs extent 表按文件缓存；大文件会占用与簇数成正比的内存，写和
   `truncate` 会使其失效。
 - `PageInfo.pa` 仍按“物理地址可直接解引用”使用，依赖当前内核的恒等映射。

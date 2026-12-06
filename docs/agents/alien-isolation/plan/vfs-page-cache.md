@@ -191,8 +191,8 @@ resident_bytes`，通过 `VfsDomain::page_cache_stats` 返回，并由
 - `invalidate` 遇到 `Loading` 页时只设置 `invalidated`，不删除条目；
   加载完成后丢弃结果、唤醒 waiter 并重试；
 - `Failed` 页在下一次 `get_or_load` 时移除并重试，LRU 优先淘汰 `Failed`；
-- `vfs_read`/`vfs_write` 在 `KernelFile::pos_lock` 下完成偏移读取、I/O 和
-  偏移更新，`dup` 共享同一把锁；
+- `vfs_read`/`vfs_write` 在 `KernelFile::pos_lock` 下预留偏移范围，I/O 期间
+  不持自旋锁；短读/错误时回退未使用部分；
 - `mprotect` 只对已映射页调用 `protect`，避免把未使用 PTE 置为 present；
 - `mmap` 的文件 offset 必须页对齐；
 - fatfs 缓存整份 extent 表，顺序读取 O(N) 而不是每页 O(N) 扫描；
@@ -339,7 +339,7 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | 锁顺序 | 页缓存锁、FS 锁、块层锁固定顺序；填充不持页缓存锁读盘 |
 | `invalidate` 与 `Loading` | `Loading` 页设置 `invalidated`，加载后重试，不删除 waiter |
 | 失败页 | `Failed` 页下一次访问移除并重试，LRU 优先淘汰 |
-| 偏移并发 | `KernelFile::pos_lock` 串行化 read/write/seek；`dup` 共享 |
+| 偏移并发 | `pos_lock` 只保护偏移预留/回退，I/O 期间不持自旋锁；`dup` 共享 |
 | `mprotect` 未映射页 | 只对 `query` 成功的页调用 `protect`，VMA 权限先更新 |
 | `mmap` offset | 文件映射要求页对齐 |
 | fatfs extent 内存 | extent 表按簇数增长；大文件需评估上限或分段加载 |

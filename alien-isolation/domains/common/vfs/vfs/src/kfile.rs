@@ -153,14 +153,16 @@ impl_downcast!(sync  File);
 
 impl File for KernelFile {
     fn read(&self, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
-        let _guard = self.pos_lock.lock();
+        // The syscall path uses `vfs_read`, which reserves the offset without
+        // holding a spin lock across I/O. This method remains for special
+        // files and other direct callers; do not hold `pos_lock` across the
+        // read.
         let pos = self.meta.lock().pos;
         let (buf, read) = self.read_at(pos, buf)?;
         self.meta.lock().pos += read as u64;
         Ok((buf, read))
     }
     fn write(&self, buf: &DVec<u8>) -> AlienResult<usize> {
-        let _guard = self.pos_lock.lock();
         let pos = self.meta.lock().pos;
         let write = self.write_at(pos, buf)?;
         self.meta.lock().pos += write as u64;
