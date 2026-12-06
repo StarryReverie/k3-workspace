@@ -11,6 +11,7 @@ use basic::{
 use memory_addr::{align_down_4k, align_up_4k};
 use page_table::MappingFlags;
 use ptable::{PhysPage, VmArea, VmAreaType};
+use shared_heap::DVec;
 
 use crate::{elf::FrameTrackerWrapper, processor::current_task, resource::MMapRegion};
 
@@ -75,6 +76,7 @@ pub fn do_mmap(
     };
     let mut start = align_down_4k(start);
     let len = align_up_4k(len);
+    let is_file = fd.is_some();
     let mut mmap = task.mmap.lock();
 
     let v_range = if prot.contains(ProtFlags::PROT_EXEC) {
@@ -148,12 +150,21 @@ pub fn do_mmap(
     );
     // warn!("add mmap region:{:#x?}",region);
     mmap.add_region(region);
+    if is_file {
+        // File-backed pages are populated lazily by do_load_page_fault. The
+        // mapping is read-only for now, so no writable/COW bookkeeping is
+        // needed here.
+        return Ok(v_range.start as isize);
+    }
     let start = v_range.start;
     let map_flags = from_prot(prot); // no V  flag
 
     let mut phy_frames = vec![];
     for _ in 0..len / FRAME_SIZE {
-        let frame = FrameTracker::new(1);
+        let mut frame = FrameTracker::new(1);
+        // MAP_ANONYMOUS promises zero-filled pages; frames from the allocator
+        // may still contain data from a previous owner.
+        frame.clear();
         phy_frames.push(Box::new(FrameTrackerWrapper(frame)) as Box<dyn PhysPage>);
     }
     // println_color!(32,"v_range:{:x?}, map_flags:{:?}",v_range, map_flags);
@@ -206,18 +217,52 @@ pub fn do_mprotect(addr: usize, len: usize, prot: u32) -> AlienResult<isize> {
 }
 
 pub fn do_load_page_fault(addr: usize) -> AlienResult<()> {
-    log::warn!("load page fault: addr:{:#x}", addr);
+    log::debug!("load page fault: addr:{:#x}", addr);
     let task = current_task().unwrap();
-    let mut mmap = task.mmap.lock();
-    let region = mmap.get_region_mut(addr).ok_or(AlienError::EINVAL)?;
-    log::warn!("load page fault: region:{:#x?}", region);
-    let addr = align_down_4k(addr);
+    let page = align_down_4k(addr);
+
+    // Snapshot the region and release the mmap lock before touching the file
+    // system: reading a missing page may sleep, and holding a spin lock across
+    // that would stall every other mmap operation in this task.
+    let region = {
+        let mmap = task.mmap.lock();
+        mmap.get_region(addr).cloned()
+    }
+    .ok_or(AlienError::EINVAL)?;
+
+    let Some(file) = region.fd.clone() else {
+        // Anonymous mappings are populated eagerly by do_mmap; the fault only
+        // needs to restore the permission the mapping asked for.
+        task.address_space
+            .lock()
+            .protect(page..page + FRAME_SIZE, from_prot(region.prot))
+            .map_err(|_| AlienError::EINVAL)?;
+        return Ok(());
+    };
+
+    if task.address_space.lock().query(page).is_ok() {
+        return Ok(());
+    }
+
+    let file_offset = region.offset as u64 + (page - region.start) as u64;
+    let buf = DVec::<u8>::new_uninit(FRAME_SIZE);
+    let (buf, n) = file.read_at(file_offset, buf)?;
+    let n = core::cmp::min(n, FRAME_SIZE);
+
+    let mut frame = FrameTrackerWrapper::from(FrameTracker::new(1));
+    let bytes = frame.as_mut_bytes();
+    bytes.fill(0);
+    bytes[..n].copy_from_slice(&buf.as_slice()[..n]);
+
+    let area = VmArea::new(
+        page..page + FRAME_SIZE,
+        from_prot(region.prot),
+        vec![Box::new(frame)],
+    );
     task.address_space
         .lock()
-        .protect(addr..addr + FRAME_SIZE, from_prot(region.prot))
-        .unwrap();
-    // let res = task.address_space.lock().query(addr).unwrap();
-    // println_color!(31, "load page fault: res:{:#x?}", res);
+        .map(VmAreaType::VmArea(area))
+        .map_err(|_| AlienError::ENOMEM)?;
     Ok(())
 }
 

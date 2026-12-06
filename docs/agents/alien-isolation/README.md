@@ -23,6 +23,7 @@
 | K3 PCIe 自主初始化 | PHY 阶段完成：寄存器取证、时钟门控、PHY 初始化与 PLL 锁定；链路训练暂缓 |
 | K3 板端回归 | 完成，`test-k3-board.py` 覆盖诊断、shell、存储、PCIe 降级与可选写 |
 | K3 AI 核心（A100） | M7 完成、M8-0/M8-1a/M8-3 完成：绑定、RVV 上下文、抢占、IME int8/int4/FP16 与 8 hart 并行可用，8 hart 合计约 886 G MAC/s；BF16、稀疏与 TCM 待推进，见 `plan/k3-ai-cores.md` |
+| LLM 运行时（llama2.c） | QEMU 2 核跑通：静态 musl C、只读文件 mmap、TinyStories 260K 生成正确；页缓存接入、预取策略与板端待推进，见 `plan/llm-prefetch.md` |
 
 K3 PCIe 的链路训练与真实 NVMe 验收按当前决定暂缓。已完成部分包括 Port4
 的时钟门控、DBI/PHY 访问与 PHY 初始化，记录见
@@ -69,6 +70,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`testing/k3-ime-microkernel.md`](testing/k3-ime-microkernel.md) | K3 A100 IME int8 编码、GEMM 正确性与吞吐 |
 | [`testing/k3-ime-data-types.md`](testing/k3-ime-data-types.md) | K3 A100 IME int4/FP16 正确性、格式探针与吞吐 |
 | [`testing/k3-ime-parallel.md`](testing/k3-ime-parallel.md) | K3 A100 int4 GEMM 寄存器分块、1/2/4/8 hart 扩展与 cluster 对比 |
+| [`testing/llama2-c.md`](testing/llama2-c.md) | 静态 musl C、只读文件 mmap 与 llama2.c 260K 的 QEMU 结果 |
 | [`testing/k3-shell.md`](testing/k3-shell.md) | K3 shell 的 QEMU 与板端回归 |
 | [`testing/k3-storage.md`](testing/k3-storage.md) | SDHCI 读写、块栈与 FAT 回归 |
 | [`testing/qemu-nvme.md`](testing/qemu-nvme.md) | QEMU NVMe 1/2/8 核回归与板端回退 |

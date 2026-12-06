@@ -70,7 +70,7 @@ OUT_DIR=${OUT_DIR:-$ALIEN_DIR/build/smp-$QEMU_SMP}
 mkdir -p "$OUT_DIR"
 OUT_DIR=$(cd "$OUT_DIR" && pwd)
 
-for cmd in cargo rustc cpio gzip mkfs.fat mcopy mmd python3; do
+for cmd in cargo rustc cpio gzip mkfs.fat mcopy mmd python3 make riscv64-linux-musl-gcc; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "missing command: $cmd" >&2
         echo "run this script inside nix develop" >&2
@@ -80,6 +80,10 @@ done
 
 USER_APPS="dvfs dlog dtest dtask dnet"
 USER_BINARIES="$ALIEN_DIR/target/riscv64gc-unknown-none-elf/release"
+# Static musl C programs: the LLM runtime and its smoke tests.
+C_APPS="hello llama2"
+C_APP_DIR="$ALIEN_DIR/user/capps"
+C_MODEL_DIR=${C_MODEL_DIR:-$C_APP_DIR/models}
 
 echo "[1/6] building domains (LOG=$LOG)"
 # The vfs workspaces depend on core2 0.4.0, which is yanked from crates.io.
@@ -155,6 +159,17 @@ for app in $USER_APPS; do
     fi
 done
 
+rm -rf "$OUT_DIR/capps"
+mkdir -p "$OUT_DIR/capps"
+if [ -f "$C_APP_DIR/Makefile" ]; then
+    make -C "$C_APP_DIR" OUT="$OUT_DIR/capps" CC=riscv64-linux-musl-gcc \
+        > "$OUT_DIR/capps.log" 2>&1 || {
+        echo "C program build failed; see $OUT_DIR/capps.log" >&2
+        tail -20 "$OUT_DIR/capps.log" >&2
+        exit 1
+    }
+fi
+
 echo "[4/6] creating initramfs"
 rm -rf "$OUT_DIR/initrd" "$OUT_DIR/rootfs"
 mkdir -p "$OUT_DIR/initrd/bin" "$OUT_DIR/rootfs"
@@ -172,6 +187,15 @@ echo "[5/6] copying user programs"
 for app in $USER_APPS; do
     cp "$USER_BINARIES/$app" "$OUT_DIR/rootfs/$app"
 done
+for app in $C_APPS; do
+    cp "$OUT_DIR/capps/$app" "$OUT_DIR/rootfs/$app"
+done
+# Optional llama2.c checkpoint and tokenizer, kept out of the repository.
+for file in model.bin tok512.bin; do
+    if [ -f "$C_MODEL_DIR/$file" ]; then
+        cp "$C_MODEL_DIR/$file" "$OUT_DIR/rootfs/$file"
+    fi
+done
 
 echo "[6/6] creating FAT disk"
 rm -f "$OUT_DIR/sdcard.img"
@@ -181,8 +205,13 @@ mcopy -i "$OUT_DIR/sdcard.img" "$OUT_DIR/rootfs/init" "::/init"
 mcopy -i "$OUT_DIR/sdcard.img" "$OUT_DIR/rootfs/bash" "::/bash"
 printf 'alien isolation block read ok\n' > "$OUT_DIR/rootfs/hello.txt"
 mcopy -i "$OUT_DIR/sdcard.img" "$OUT_DIR/rootfs/hello.txt" "::/hello.txt"
-for app in $USER_APPS; do
+for app in $USER_APPS $C_APPS; do
     mcopy -i "$OUT_DIR/sdcard.img" "$OUT_DIR/rootfs/$app" "::$app"
+done
+for file in model.bin tok512.bin; do
+    if [ -f "$OUT_DIR/rootfs/$file" ]; then
+        mcopy -i "$OUT_DIR/sdcard.img" "$OUT_DIR/rootfs/$file" "::$file"
+    fi
 done
 if [ -n "$(find "$OUT_DIR/disk" -maxdepth 1 -name 'g*' -print -quit 2>/dev/null)" ]; then
     # The loader tools use /tests/domains/<name>, while the older tools use

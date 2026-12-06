@@ -41,7 +41,11 @@ impl ShimFile {
         res
     }
 
-    fn read_at(&self, offset: u64, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
+    pub(crate) fn read_at(
+        &self,
+        offset: u64,
+        buf: DVec<u8>,
+    ) -> AlienResult<(DVec<u8>, usize)> {
         let res = VFS_DOMAIN.get().unwrap().vfs_read_at(self.id, offset, buf);
         res
     }
