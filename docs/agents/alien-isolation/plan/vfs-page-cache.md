@@ -1,7 +1,7 @@
 # VFS 文件页缓存重构规划
 
 日期：2026-12-06
-状态：P0–P3 已落地；P4 的 `MADV_DONTNEED`/`MADV_WILLNEED` 已完成；并发与性能修复在当前 `madvise-willneed` 分支，待确认后合并
+状态：P0–P3 已落地；P4 的 `MADV_DONTNEED`/`MADV_WILLNEED` 已完成；页缓存正确性问题 C1–C6 已在 `pagecache-correctness` 分支修复
 范围：把文件页缓存从 task 域收敛到 VFS 域，让 `read()`、mmap 与预取共用同一份
 4 KiB 页；`cache_blk` 退回元数据缓存；块层补多块读。可写映射、COW 与写回
 放在后续阶段
@@ -154,11 +154,15 @@ struct CachedPage {
     map_refs: usize,         // get_page 后尚未 put_page 的引用数
     waiters: Vec<usize>,
     last_used: u64,
+    invalidated: bool,
+    generation: u64,         // 退役后区分新旧缓存实例
 }
 
 struct PageCache {
     pages: BTreeMap<(PageKey, u64), CachedPage>,
+    retired: BTreeMap<(PageKey, u64, u64), CachedPage>,
     clock: u64,
+    next_generation: u64,
 }
 ```
 
@@ -166,14 +170,17 @@ struct PageCache {
 
 - 键为 `(PageKey, page index)`；`PageKey` 由 FS 域名哈希和 FS inode 组成，
   同一文件的不同 VFS 句柄共享缓存；
-- `get_page` 命中：`map_refs += 1`，返回 PA；
+- `get_page` 命中：`map_refs += 1`，返回 `kva` 和 `generation`；
 - 未命中：插入 `Loading`，放锁，调用 `read_page`，完成后置 `Ready` 并唤醒
   waiter；
 - 同页并发缺页：后到者登记 waiter，不重复读盘；
-- `put_page`：只递减 `map_refs`，归零后标记可淘汰，不释放、不睡眠；
+- `put_page`：按 `(key, page, generation)` 递减 `map_refs`，不释放、不睡眠；
 - 淘汰：`Ready && map_refs == 0`，按 LRU；
 - 预算当前为 32 MiB（8192 页），后续做成可配置；
-- 还没有 `dirty` 与 `generation`；写路径只失效未映射页。
+- 写入命中已映射页时，把条目移入 `retired`：旧映射继续持有旧帧，主映射删除
+  后后续读取加载新 generation；最后一个映射 `put_page` 后释放退役帧；
+- `PageInfo` 分别返回 `pa`（建立 PTE）和 `kva`（VFS 读取）；当前恒等映射下
+  两者相等，但 `pa` 不再被当作可解引用地址使用。
 
 ### 4.1 统计
 
@@ -191,8 +198,13 @@ resident_bytes`，通过 `VfsDomain::page_cache_stats` 返回，并由
 - `invalidate` 遇到 `Loading` 页时只设置 `invalidated`，不删除条目；
   加载完成后丢弃结果、唤醒 waiter 并重试；
 - `Failed` 页在下一次 `get_or_load` 时移除并重试，LRU 优先淘汰 `Failed`；
-- `vfs_read`/`vfs_write` 在 `KernelFile::pos_lock` 下预留偏移范围，I/O 期间
-  不持自旋锁；短读/错误时回退未使用部分；
+- `vfs_read`/`vfs_write` 用可睡眠的 `OffsetGate` 串行化整个“取偏移 → I/O →
+  更新偏移”，I/O 期间不持自旋锁，短读按实际字节数推进，不再预留后回退；
+- 写入退役已映射页，旧 generation 的 `put_page` 不会误减新页引用；
+- VFS 域替换前 `prepare_replace` 检查映射页和在途加载；`REPLACING` 在页缓存
+  锁内设置和复查，替换窗口内新页查找返回 `EBUSY`；
+- `MAP_FIXED` 覆盖已有映射返回 `EINVAL`，不留下旧 PTE；
+- 文件映射拒绝 `MAP_SHARED`；
 - `mprotect` 只对已映射页调用 `protect`，避免把未使用 PTE 置为 present；
 - `mmap` 的文件 offset 必须页对齐；
 - fatfs 缓存整份 extent 表，顺序读取 O(N) 而不是每页 O(N) 扫描；
@@ -205,12 +217,13 @@ resident_bytes`，通过 `VfsDomain::page_cache_stats` 返回，并由
 ```text
 缺页
   → vfs.get_page(inode, page_idx)
-  → PageInfo { pa, len, key }
-  → CachedPageRef { pa, key, page_idx }
+  → PageInfo { pa, kva, len, key, generation }
+  → CachedPageRef { pa, kva, key, page_idx, generation }
   → 非 owning 映射
 ```
 
-`CachedPageRef::drop` 调 `vfs.put_page`，覆盖 `munmap` 和进程退出。
+`CachedPageRef::drop` 调 `vfs.put_page(key, page_idx, generation)`，覆盖
+`munmap` 和进程退出。`pa` 只用于 PTE，`kva` 用于内核直接访问。
 
 ### read
 
@@ -225,13 +238,15 @@ sys_read
 普通 read 仍有一次“页缓存 → 用户缓冲”的拷贝，这是 POSIX 语义；mmap 才是
 零拷贝。
 
-### write（第一阶段只读）
+### write（仍不支持共享映射）
 
-- `write` 走原路径，完成后失效范围内未映射页；
-- `truncate` 失效该文件的未映射页；
+- `write` 走原路径，完成后失效范围内页；
+- 未映射页直接删除；已映射页移入 `retired`，旧映射保留旧副本；
+- `truncate` 对文件的所有页做同样处理；
 - `unlink` 尚未失效缓存，只读权重场景不触发，后续补；
-- mmap 只允许 `PROT_READ`；
-- 第二阶段再做脏页、写回、`generation` 和 `MAP_SHARED`。
+- mmap 只允许 `PROT_READ` 和 `MAP_PRIVATE`；
+- `MAP_SHARED` 返回 `EINVAL`，因为旧映射无法观察其他句柄的写入；
+- 第二阶段再做脏页、写回与共享映射。
 
 ### madvise
 
@@ -287,7 +302,7 @@ prefetch(inode, offset, len)
 | P1 | VFS 页缓存、`get_page/put_page`、mmap 接入、删除 task 页缓存 | 已完成 | llama2 正常；同一页只有一份；退出递减引用 |
 | P1b | fatfs 覆盖 `read_page`；块层 uncached 填充 | 已完成 | mmap 页不再进入 `cache_blk` 数据 LRU |
 | P2 | `read()` 走页缓存；写路径失效 | 已完成（只读阶段） | read 与 mmap 看到同一份数据 |
-| P3 | 统计、淘汰、进程退出、域热替换屏障 | 统计与淘汰已完成；域替换屏障待做 | 反复 map/exit，缓存有界且可观测 |
+| P3 | 统计、淘汰、进程退出、域热替换屏障 | 已完成 | 反复 map/exit，缓存有界且可观测 |
 | P4 | `prefetch`、`madvise`、事件环 | `DONTNEED`/`WILLNEED` 已完成；后台预取与事件环待做 | 命中率与加载时间可测 |
 
 实现提交：
@@ -299,9 +314,11 @@ prefetch(inode, offset, len)
 - `7a80a4c`：拒绝可写文件映射；
 - `00c8dbc`：页缓存统计与 `/proc/pagecache`；
 - `2c25008`：文件映射 `MADV_DONTNEED`；
-- 当前分支 `madvise-willneed`：`MADV_WILLNEED`、预取统计，以及
-  `invalidate`/`Loading` 竞态、失败页重试、`pos_lock`、`mprotect`、
-  offset 对齐和 fatfs extent 缓存修复（待确认后合并）。
+- `c2a4ec5`：合并 `MADV_WILLNEED`、预取统计、`invalidate`/`Loading`
+  竞态、失败页重试、偏移预留、`mprotect`、offset 对齐和 fatfs extent
+  缓存修复；
+- `f2bb580`：C1–C6 正确性修复（generation 与退役页、PA/VA 分离、域替换
+  屏障、`MAP_FIXED` 拒绝覆盖、可睡眠偏移串行化、特殊文件偏移）。
 
 P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据缓存。
 
@@ -314,9 +331,9 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | `domain-lib/interface/src/fs.rs` | `read_page/read_uncached/page_cacheable` 默认实现 |
 | `rvfs-ref/vfscore-ref` | `VfsFile::read_page/read_uncached/page_cacheable` 默认实现 |
 | `domains/common_lib/vfs_common/src/shim.rs` | `FsShimInode` 转发与 dentry 缓存 |
-| `domains/common/vfs/vfs/src/page_cache.rs` | 新页缓存、预取、统计与 `invalidated` 状态 |
-| `domains/common/vfs/vfs/src/lib.rs` | 实现新接口 |
-| `domains/common/vfs/vfs/src/kfile.rs` | 页缓存键、`pos_lock` 与位置原子更新 |
+| `domains/common/vfs/vfs/src/page_cache.rs` | 页缓存、generation/退役页、预取、统计、替换屏障 |
+| `domains/common/vfs/vfs/src/lib.rs` | 实现新接口、PA/VA 转换、替换屏障 |
+| `domains/common/vfs/vfs/src/kfile.rs` | 页缓存键、`OffsetGate` 与位置串行化 |
 | `domains/common/task/task/src/syscall/mmap.rs` | `get_page`、`CachedPageRef`、`do_madvise` |
 | `domains/common/task/task/src/vfs_shim.rs` | 包装 `get_page/put_page/invalidate/prefetch` |
 | `domains/common/task/task/src/page_cache.rs` | 删除 |
@@ -327,6 +344,7 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | `domains/common/syscall/syscall/src/task/resource.rs` | `madvise` 转发 |
 | `user/capps/madvise.c` | `MADV_DONTNEED` 回归程序 |
 | `user/capps/prefetch.c` | `MADV_WILLNEED` 回归程序 |
+| `user/capps/pagecache.c` | generation、`MAP_SHARED` 与 `MAP_FIXED` 回归程序 |
 
 `vfs2` 先给默认实现返回 `ENOSYS`，避免破坏现有磁盘加载测试。
 
@@ -335,24 +353,28 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | 风险 | 处理 |
 |---|---|
 | `put_page` 在 Drop 里执行 | 只做短临界区递减，不分配、不睡眠、不释放帧 |
-| VFS 域热替换 | 换域前等待在途 `get_page`；`put_page` 幂等，按键递减 |
+| VFS 域热替换 | `prepare_replace` 在有映射页或在途加载时返回 `EBUSY`；窗口内禁止新查找 |
 | 锁顺序 | 页缓存锁、FS 锁、块层锁固定顺序；填充不持页缓存锁读盘 |
 | `invalidate` 与 `Loading` | `Loading` 页设置 `invalidated`，加载后重试，不删除 waiter |
 | 失败页 | `Failed` 页下一次访问移除并重试，LRU 优先淘汰 |
-| 偏移并发 | `pos_lock` 只保护偏移预留/回退，I/O 期间不持自旋锁；`dup` 共享 |
+| 偏移并发 | `OffsetGate` 覆盖整个偏移读写，可睡眠；`dup` 共享；不回退预留 |
+| 已映射页写 | 旧页移入 `retired`，旧映射保留旧副本，新读取加载新 generation |
+| `put_page` generation | 只递减匹配 generation 的条目，旧映射不能影响新页 |
 | `mprotect` 未映射页 | 只对 `query` 成功的页调用 `protect`，VMA 权限先更新 |
 | `mmap` offset | 文件映射要求页对齐 |
+| `MAP_FIXED` | 覆盖已有映射返回 `EINVAL`；不做部分区域撤销 |
+| `MAP_SHARED` | 文件映射返回 `EINVAL` |
 | fatfs extent 内存 | extent 表按簇数增长；大文件需评估上限或分段加载 |
-| `PageInfo.pa` | 当前按可直接解引用的地址使用，依赖恒等映射；后续区分 PA 与内核 VA |
+| `PageInfo.pa` | 只用于 PTE；内核访问统一走 `kva`，不再依赖恒等映射 |
 | 填充仍有一份拷贝 | 接受；`read_page` 只解决块缓存重复，不承诺零拷贝 |
-| 写一致性 | 写与 `truncate` 失效未映射页；`unlink` 待补 |
+| 写一致性 | 写与 `truncate` 退役已映射页；`unlink` 待补 |
 | `DONTNEED` 范围 | 只支持 file-backed 只读映射；匿名、跨 region、其他 advice 返回 `EINVAL` |
 | `WILLNEED` 阻塞 | 同步填充，单次上限 1024 页；后续改后台任务或 future |
 | 预算与 OOM | 当前超预算且无可淘汰页时允许继续增长，后续再定 `ENOMEM` 策略 |
 | VFS 域堆 | 帧用 `FrameTracker`，不要塞进域堆 `DVec` |
 | `vfs2` | 默认 `ENOSYS`，后续按需补 |
 
-未关闭的正确性问题单独记录在
+C1–C6 的修复细节、验证和剩余非正确性问题记录在
 [`pagecache-known-issues.md`](pagecache-known-issues.md)。
 
 ## 9. 待定决策

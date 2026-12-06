@@ -181,6 +181,7 @@ madvise(addr, len, MADV_WILLNEED)
 | `hello.c` | 静态 musl 冒烟测试：时钟、堆、`stat`、`open/read`、匿名页清零 |
 | `madvise.c` | 文件映射 `MADV_DONTNEED`、页缓存计数变化与匿名映射 `EINVAL`；含 `mprotect` 与未对齐 offset 检查 |
 | `prefetch.c` | 文件映射 `MADV_WILLNEED`、预取统计与后续访问命中 |
+| `pagecache.c` | 写入退役已映射页、generation、`MAP_SHARED` 与 `MAP_FIXED` 拒绝 |
 | `llama2/run.c` | 上游 llama2.c，提交 `350e04fe`，MIT |
 | `Makefile` | 交叉编译，`-static`，llama2 目标放宽 C23 之前的隐式声明 |
 
@@ -199,6 +200,18 @@ madvise(addr, len, MADV_WILLNEED)
 - fatfs 页读取缓存整份 extent 表，顺序访问不再每页从第一个簇扫描；
   写和 `truncate` 会使缓存失效；
 - `resident_bytes` 只统计持有帧的页，`prefetch_hits` 会刷新 LRU。
+
+### 3.11 正确性修复
+
+- 页缓存为每个缓存实例分配 generation；写入命中已映射页时把条目移入
+  `retired`，旧映射保留旧帧，后续读取加载新内容；
+- `PageInfo` 分别返回 `pa` 和 `kva`，VFS 用 `vaddr_to_paddr_in_kernel`
+  得到物理地址，不再假设恒等映射；
+- 文件映射拒绝 `MAP_SHARED`；`sys_mmap` 不再截断低位映射类型；
+- VFS 域替换前检查映射页和在途加载，替换窗口内新页查找返回 `EBUSY`；
+- 覆盖已有映射的 `MAP_FIXED` 返回 `EINVAL`；
+- `vfs_read`/`vfs_write` 与 `KernelFile::read/write/seek` 使用可睡眠的
+  `OffsetGate`，整个 I/O 期间保持偏移串行化。
 
 ## 4. 已验证
 
@@ -222,25 +235,34 @@ madvise(addr, len, MADV_WILLNEED)
 - 未触页的文件映射调用 `mprotect` 不再 panic；
 - `MADV_DONTNEED` 后再调用 `mprotect` 不再 panic；
 - 非页对齐的文件 `mmap` offset 返回 `EINVAL`；
+- 映射页被写入后，映射保留旧字节，后续 `read()` 返回新字节；
+- `MAP_SHARED` 文件映射返回 `EINVAL`；
+- 覆盖已有映射的 `MAP_FIXED` 返回 `EINVAL`；
+- `test-qemu.py pagecache-gen` 场景通过；
 - 写入后重新读取的 `fat-write` 场景通过；
+- VFS 域替换的 `disk-load` 场景通过；
 - llama2.c 260K 模型生成连贯文本并正常退出。
 
 ## 5. 限制
 
 - 文件映射只支持只读 `MAP_PRIVATE`；`MAP_SHARED`、写入、COW 未实现。
+- 写已映射文件时，映射保留旧副本；只有后续 `read()` 看到新内容。这是
+  `MAP_PRIVATE` 的允许行为。
+- `MAP_FIXED` 不能覆盖已有映射，返回 `EINVAL`；不实现部分区域撤销。
+- 有映射页或在途页加载时，VFS 域替换返回 `EBUSY`；替换窗口内新页查找也
+  会短暂返回 `EBUSY`。
 - `MADV_DONTNEED` 只支持 file-backed 只读映射；匿名映射和跨 region 返回
   `EINVAL`。
 - `MADV_WILLNEED` 是同步填充，且单次最多 1024 页；尚未后台化或 future 化。
 - `MADV_NORMAL/RANDOM/SEQUENTIAL` 目前只是接受并返回 0，还没有影响预读策略。
-- 页缓存没有 generation；写路径只失效未映射页，已映射页在只读阶段不会
-  观察到写入。
 - `invalidate` 遇到 `Loading` 页时只标记、不删除，加载完成后会重试；写与
   加载的极端并发下可能产生额外一次读盘。
-- 共享 fd 的偏移用“先预留、后 I/O”方式串行化；并发短读/错误与另一次
-  预留重叠时，回退可能略有偏差。
+- 偏移用可睡眠的 `OffsetGate` 按打开文件描述串行化；同 fd 的并发读写不再
+  重叠，代价是这些操作不能并行。
 - fatfs extent 表按文件缓存；大文件会占用与簇数成正比的内存，写和
   `truncate` 会使其失效。
-- `PageInfo.pa` 仍按“物理地址可直接解引用”使用，依赖当前内核的恒等映射。
+- `PageInfo` 已区分 `pa` 和 `kva`，但当前内核仍是恒等映射，尚未在非恒等
+  direct map 上实测。
 - 指令缺页仍按未处理异常 panic；只读数据映射不受影响。
 - 没有反向映射，缓存淘汰无法取消用户映射；`DONTNEED` 依靠调用者自己的
   VMA 逐页 unmap，不需要全局 rmap。
@@ -253,9 +275,8 @@ madvise(addr, len, MADV_WILLNEED)
 1. 把 `MADV_WILLNEED` 的同步填充改成后台任务，避免阻塞调用线程。
 2. 增加预取命中率和在途页数，接入用户态策略守护进程。
 3. 增加并发压力测试：`WILLNEED`/`read` 与 `DONTNEED`/`write`/`truncate`
-   并发执行，覆盖 `invalidated` 和位置锁路径。
+   并发执行，覆盖退役页、`invalidated` 和 `OffsetGate` 路径。
 4. 评估匿名映射 `DONTNEED`：逐页匿名 `VmArea` + 零页重填。
-5. 为写路径补 generation 和已映射页失效，再考虑脏页与写回。
-6. 明确 `PageInfo.pa` 的物理地址/内核虚拟地址边界，适配非恒等映射。
-7. 在 K3 板端跑同一二进制，测量真实加载时间与吞吐。
-8. 用 stories15M 验证更大的映射与更明显的缺页开销。
+5. 在非恒等 direct map 配置上验证 `PageInfo.pa`/`kva` 分离。
+6. 在 K3 板端跑同一二进制，测量真实加载时间与吞吐。
+7. 用 stories15M 验证更大的映射与更明显的缺页开销。
