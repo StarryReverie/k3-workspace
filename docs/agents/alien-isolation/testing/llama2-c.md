@@ -46,15 +46,26 @@ nix develop -c make -C alien-isolation/user/capps OUT=build/capps
 - 文件尾不足一页的部分补零；
 - 映射仍按 `prot` 设置权限，当前只验证 `PROT_READ`。
 
-读文件前会释放 `mmap` 锁，避免在缺页路径上持自旋锁睡眠。代价是同一页
-并发缺页时可能重复读取，后续由页缓存和页状态去重解决。
+读文件前会释放 `mmap` 锁，避免在缺页路径上持自旋锁睡眠。
 
-### 3.2 匿名页清零
+### 3.2 页缓存
+
+新增 `domains/common/task/task/src/page_cache.rs`：
+
+- 键为 `(inode, page index)`，页大小 4 KiB；
+- 状态为 `Loading/Ready/Failed`，同一页并发缺页时后到的任务睡眠，
+  加载完成后统一唤醒，不会重复读盘；
+- 加载完成的帧由页缓存持有，用户映射使用非 owning 的
+  `FrameTracker::from_phy_range`，因此缓存页就是映射页，不再复制第二份；
+- 预算 32 MiB（8192 页）；只淘汰 `Ready` 且 `map_count == 0` 的页，
+  已映射的权重页保持常驻。
+
+### 3.3 匿名页清零
 
 `MAP_ANONYMOUS` 的页框来自空闲页分配器，可能残留上一个所有者的数据。
 `do_mmap` 现在在映射前清零，满足匿名映射的零填充语义。
 
-### 3.3 C 程序构建
+### 3.4 C 程序构建
 
 新增 `user/capps/`：
 
@@ -70,21 +81,23 @@ nix develop -c make -C alien-isolation/user/capps OUT=build/capps
 - `clock_gettime(CLOCK_MONOTONIC)`、`stat`、`open/read`；
 - 1 MiB `calloc` 返回全零；
 - 文件 `mmap(MAP_PRIVATE, PROT_READ)` 按需取页，权重读取正确；
+- 文件页二次映射命中页缓存（`mmap=aa`），`munmap` 正常释放；
 - llama2.c 260K 模型生成连贯文本并正常退出。
 
 ## 5. 限制
 
 - 文件映射只支持只读 `MAP_PRIVATE`；`MAP_SHARED`、写入、COW 未实现。
-- 缺页路径直接读 VFS，没有接入 `cache_blk` 的页缓存，也没有同页去重。
-- `do_munmap` 仍按映射起点调用 `VmSpace::unmap`，对“逐页懒映射”的
-  文件区域不完整；llama2.c 在退出时由地址空间整体回收，暂未触发。
+- 页缓存位于 task 域，与 `cache_blk` 的块缓存是两层；`map_count` 只在映射时
+  递增，尚未在 `munmap` 时递减，已映射页在进程退出后仍被钉住。
+- 进程退出时不会逐页递减 `map_count`，页缓存会把这些页保留到 task 域
+  卸载；进程内 `munmap` 已经会逐页释放并递减。
 - 指令缺页仍按未处理异常 panic；只读数据映射不受影响。
 - 没有反向映射，缓存淘汰无法取消用户映射。
 - QEMU 的 `tok/s` 不可作为性能数据，需在板端重新测量。
 
 ## 6. 下一步
 
-1. 把缺页取页接入页缓存，增加同页 `Loading/Ready` 状态与等待者去重。
+1. 补页缓存统计（命中、未命中、淘汰），并在 `munmap` 时递减 `map_count`。
 2. 实现 `madvise(WILLNEED/DONTNEED)`，为预取策略提供标准入口。
 3. 补全 `munmap` 对懒映射页的回收。
 4. 在 K3 板端跑同一二进制，测量真实加载时间与吞吐。

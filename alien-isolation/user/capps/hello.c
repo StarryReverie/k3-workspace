@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -62,9 +63,30 @@ int main(void)
     while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
         buf[--n] = '\0';
 
-    printf("C_HELLO_OK sec=%ld nsec=%ld heap=%#lx dirty=%zu stat=%d size=%ld read=%ld \"%s\"\n",
+    /* Map the same page twice: the second fault must come from the page
+     * cache, and munmap must release both mappings. */
+    int mfd = open("/tests/hello.txt", O_RDONLY);
+    if (mfd < 0)
+        return fail("mmap-open", errno);
+    char *map = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, mfd, 0);
+    if (map == MAP_FAILED)
+        return fail("mmap", errno);
+    char first = map[0];
+    if (munmap(map, 4096) != 0)
+        return fail("munmap", errno);
+    map = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, mfd, 0);
+    if (map == MAP_FAILED)
+        return fail("mmap2", errno);
+    char second = map[0];
+    if (munmap(map, 4096) != 0)
+        return fail("munmap2", errno);
+    close(mfd);
+    if (first != 'a' || second != first)
+        return fail("mmap-data", EIO);
+
+    printf("C_HELLO_OK sec=%ld nsec=%ld heap=%#lx dirty=%zu stat=%d size=%ld read=%ld mmap=%c%c \"%s\"\n",
            (long)ts.tv_sec, (long)ts.tv_nsec, heap_sum, dirty, have_stat,
-           have_stat ? (long)st.st_size : -1L, (long)n, buf);
+           have_stat ? (long)st.st_size : -1L, (long)n, first, second, buf);
     if (!have_stat) {
         printf("C_HELLO_STAT_ERR errno=%d (%s)\n", stat_err, strerror(stat_err));
         return 1;

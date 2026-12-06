@@ -8,6 +8,7 @@ mod elf;
 mod futex;
 mod init;
 mod kthread;
+mod page_cache;
 mod processor;
 mod resource;
 mod syscall;

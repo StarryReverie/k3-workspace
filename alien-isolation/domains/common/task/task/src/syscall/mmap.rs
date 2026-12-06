@@ -11,7 +11,6 @@ use basic::{
 use memory_addr::{align_down_4k, align_up_4k};
 use page_table::MappingFlags;
 use ptable::{PhysPage, VmArea, VmAreaType};
-use shared_heap::DVec;
 
 use crate::{elf::FrameTrackerWrapper, processor::current_task, resource::MMapRegion};
 
@@ -186,11 +185,24 @@ pub fn do_munmap(start: usize, len: usize) -> AlienResult<isize> {
         return Err(AlienError::EINVAL);
     }
     // now we need make sure the start is equal to the start of the region, and the len is equal to the len of the region
-    let region = x.unwrap();
+    let region = x.unwrap().clone();
     if region.start != start || len != region.len {
         return Err(AlienError::EINVAL);
     }
-    task.address_space.lock().unmap(start).unwrap();
+    if let Some(file) = region.fd.clone() {
+        // File-backed mappings are installed one page at a time, so unmapping
+        // the region start is not enough.
+        for page in (region.start..region.start + region.len).step_by(FRAME_SIZE) {
+            if task.address_space.lock().query(page).is_ok() {
+                let _ = task.address_space.lock().unmap(page);
+                let page_idx = (region.offset as u64 + (page - region.start) as u64)
+                    / FRAME_SIZE as u64;
+                crate::page_cache::unmap(file.inode_id(), page_idx);
+            }
+        }
+    } else {
+        task.address_space.lock().unmap(start).unwrap();
+    }
     mmap.remove_region(start);
     Ok(0)
 }
@@ -244,20 +256,15 @@ pub fn do_load_page_fault(addr: usize) -> AlienResult<()> {
         return Ok(());
     }
 
-    let file_offset = region.offset as u64 + (page - region.start) as u64;
-    let buf = DVec::<u8>::new_uninit(FRAME_SIZE);
-    let (buf, n) = file.read_at(file_offset, buf)?;
-    let n = core::cmp::min(n, FRAME_SIZE);
-
-    let mut frame = FrameTrackerWrapper::from(FrameTracker::new(1));
-    let bytes = frame.as_mut_bytes();
-    bytes.fill(0);
-    bytes[..n].copy_from_slice(&buf.as_slice()[..n]);
+    let page_idx = (region.offset as u64 + (page - region.start) as u64) / FRAME_SIZE as u64;
+    let pa = crate::page_cache::get_or_load(file.inode_id(), page_idx, &file)?;
+    // The page cache owns the frame; the mapping only borrows it.
+    let frame = FrameTracker::from_phy_range(pa..pa + FRAME_SIZE);
 
     let area = VmArea::new(
         page..page + FRAME_SIZE,
         from_prot(region.prot),
-        vec![Box::new(frame)],
+        vec![Box::new(FrameTrackerWrapper::from(frame))],
     );
     task.address_space
         .lock()
