@@ -77,6 +77,11 @@ pub fn do_mmap(
     let mut start = align_down_4k(start);
     let len = align_up_4k(len);
     let is_file = fd.is_some();
+    // The page cache and fault paths address file mappings by page index, so
+    // a non-page-aligned offset would silently drop the sub-page part.
+    if is_file && offset % FRAME_SIZE != 0 {
+        return Err(AlienError::EINVAL);
+    }
     // The page cache is read-only in phase one: a writable file mapping would
     // modify a cached frame without dirty tracking or write-back.
     if is_file && prot.contains(ProtFlags::PROT_WRITE) {
@@ -211,24 +216,37 @@ pub fn do_munmap(start: usize, len: usize) -> AlienResult<isize> {
     Ok(0)
 }
 
+const MADV_NORMAL: usize = 0;
+const MADV_RANDOM: usize = 1;
+const MADV_SEQUENTIAL: usize = 2;
+const MADV_WILLNEED: usize = 3;
 const MADV_DONTNEED: usize = 4;
 
-/// `madvise(2)` for file-backed read-only mappings.
+/// `madvise(2)`.
 ///
 /// `MADV_DONTNEED` unmaps the requested pages from this task and then drops
 /// the corresponding page cache entries. The mapping itself stays registered,
 /// so a later access faults the page back in from the file.
 ///
-/// Anonymous mappings are rejected: they are one large `VmArea` and the fault
-/// path has no zero-fill refault yet. Returning `EINVAL` is deliberate; do not
-/// make unsupported advice silently succeed.
+/// `MADV_WILLNEED` fills the file pages into the VFS page cache without
+/// creating a user mapping.
+///
+/// `MADV_NORMAL`, `MADV_RANDOM` and `MADV_SEQUENTIAL` are pure access-pattern
+/// hints; ignoring them is a valid implementation and they return success.
+/// Every other advice returns `EINVAL` rather than silently succeeding.
 pub fn do_madvise(addr: usize, len: usize, advice: usize) -> AlienResult<isize> {
     if len == 0 {
         return Ok(0);
     }
-    if advice != MADV_DONTNEED {
-        return Err(AlienError::EINVAL);
+    match advice {
+        MADV_DONTNEED => do_madvise_dontneed(addr, len),
+        MADV_WILLNEED => do_madvise_willneed(addr, len),
+        MADV_NORMAL | MADV_RANDOM | MADV_SEQUENTIAL => Ok(0),
+        _ => Err(AlienError::EINVAL),
     }
+}
+
+fn do_madvise_dontneed(addr: usize, len: usize) -> AlienResult<isize> {
     if addr % FRAME_SIZE != 0 {
         return Err(AlienError::EINVAL);
     }
@@ -260,6 +278,33 @@ pub fn do_madvise(addr: usize, len: usize, advice: usize) -> AlienResult<isize> 
     Ok(0)
 }
 
+fn do_madvise_willneed(addr: usize, len: usize) -> AlienResult<isize> {
+    if addr % FRAME_SIZE != 0 {
+        return Err(AlienError::EINVAL);
+    }
+    let end = addr.checked_add(len).ok_or(AlienError::EINVAL)?;
+    let task = current_task().unwrap();
+
+    let region = {
+        let mmap = task.mmap.lock();
+        mmap.get_region(addr).cloned()
+    }
+    .ok_or(AlienError::EINVAL)?;
+
+    if end > region.start + region.len {
+        return Err(AlienError::EINVAL);
+    }
+    let Some(file) = region.fd.clone() else {
+        // Anonymous memory has no backing file; there is nothing to read
+        // ahead. This is a valid no-op hint.
+        return Ok(0);
+    };
+    let end = align_up_4k(end);
+    let file_offset = region.offset as u64 + (addr - region.start) as u64;
+    file.prefetch(file_offset, end - addr)?;
+    Ok(0)
+}
+
 pub fn do_mprotect(addr: usize, len: usize, prot: u32) -> AlienResult<isize> {
     let prot = ProtFlags::from_bits_truncate(prot as _);
     let task = current_task().unwrap();
@@ -276,10 +321,15 @@ pub fn do_mprotect(addr: usize, len: usize, prot: u32) -> AlienResult<isize> {
     let addr_start = align_down_4k(addr);
     let addr_end = align_up_4k(addr + len);
     for addr in (addr_start..addr_end).step_by(FRAME_SIZE) {
-        task.address_space
-            .lock()
-            .protect(addr..addr + FRAME_SIZE, map_flags)
-            .unwrap()
+        // File-backed mappings are populated lazily, so a page may not have a
+        // PTE yet. `VmSpace::protect` calls PTE::set_flags, which would make an
+        // unused entry present with a stale PPN, so only touch mapped pages.
+        // Keep query and protect under one address-space lock so a concurrent
+        // unmap cannot invalidate the check.
+        let mut address_space = task.address_space.lock();
+        if address_space.query(addr).is_ok() {
+            let _ = address_space.protect(addr..addr + FRAME_SIZE, map_flags);
+        }
     }
     Ok(0)
 }

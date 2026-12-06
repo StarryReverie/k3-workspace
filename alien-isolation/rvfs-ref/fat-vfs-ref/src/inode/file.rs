@@ -1,7 +1,12 @@
-use alloc::{string::String, sync::Weak, vec, vec::Vec};
+use alloc::{
+    string::String,
+    sync::{Arc, Weak},
+    vec,
+    vec::Vec,
+};
 use core::cmp::{max, min};
 
-use fatfs::{Read, Seek, Write};
+use fatfs::{Extent, Read, Seek, Write};
 use vfscore::{
     error::VfsError,
     file::VfsFile,
@@ -14,6 +19,21 @@ use vfscore::{
 
 use crate::{fs::FatFsSuperBlock, inode::FatFsInodeSame, *};
 
+struct FileExtents {
+    extents: Vec<Extent>,
+    starts: Vec<u64>,
+}
+
+impl FileExtents {
+    fn index_for(&self, offset: u64) -> usize {
+        match self.starts.binary_search(&offset) {
+            Ok(index) => index,
+            Err(0) => 0,
+            Err(index) => index - 1,
+        }
+    }
+}
+
 pub struct FatFsFileInode<R: VfsRawMutex> {
     #[allow(unused)]
     parent: Weak<Mutex<R, FatDir>>,
@@ -22,6 +42,10 @@ pub struct FatFsFileInode<R: VfsRawMutex> {
     #[allow(unused)]
     name: String,
     size: Mutex<R, u64>,
+    /// Cached cluster extents, built once per file revision. The previous
+    /// implementation called `file.extents()` for every page, which scans the
+    /// FAT chain from the first cluster and is O(N^2) for sequential reads.
+    extents: Mutex<R, Option<Arc<FileExtents>>>,
 }
 
 impl<R: VfsRawMutex + 'static> FatFsFileInode<R>
@@ -50,10 +74,44 @@ where
             file,
             attr: FatFsInodeSame::new(sb, perm),
             size: Mutex::new(size),
+            extents: Mutex::new(None),
         }
     }
     pub fn raw_file(&self) -> Arc<Mutex<R, FatFile>> {
         self.file.clone()
+    }
+
+    fn file_extents(&self) -> VfsResult<Arc<FileExtents>> {
+        {
+            let cache = self.extents.lock();
+            if let Some(extents) = cache.as_ref() {
+                return Ok(extents.clone());
+            }
+        }
+
+        let built = {
+            let mut file = self.file.lock();
+            let mut extents = Vec::new();
+            let mut starts = Vec::new();
+            let mut start = 0u64;
+            for extent in file.extents() {
+                let extent = extent.map_err(|_| VfsError::IoError)?;
+                starts.push(start);
+                start += extent.size as u64;
+                extents.push(extent);
+            }
+            Arc::new(FileExtents { extents, starts })
+        };
+
+        let mut cache = self.extents.lock();
+        if cache.is_none() {
+            *cache = Some(built.clone());
+        }
+        Ok(cache.as_ref().unwrap().clone())
+    }
+
+    fn clear_extents(&self) {
+        *self.extents.lock() = None;
     }
 }
 
@@ -92,24 +150,22 @@ impl<R: VfsRawMutex + 'static> VfsFile for FatFsFileInode<R> {
         let want = min(o_buf.len() as u64, file_size - offset) as usize;
         let sb = self.attr.sb.upgrade().ok_or(VfsError::IoError)?;
         let device = sb.device_file();
+        let extents = self.file_extents()?;
 
-        let mut file = self.file.lock();
-        let mut file_pos = 0u64;
+        let mut index = extents.index_for(offset);
         let mut copied_end = offset;
-        for extent in file.extents() {
-            let extent = extent.map_err(|_| VfsError::IoError)?;
-            let extent_end = file_pos + extent.size as u64;
-            if extent_end <= offset {
-                file_pos = extent_end;
+        while index < extents.extents.len() && copied_end < offset + want as u64 {
+            let extent = &extents.extents[index];
+            let extent_start = extents.starts[index];
+            let extent_end = extent_start + extent.size as u64;
+            if extent_end <= copied_end {
+                index += 1;
                 continue;
             }
-            if file_pos >= offset + want as u64 {
-                break;
-            }
-            let seg_start = max(offset, file_pos);
+            let seg_start = max(copied_end, extent_start);
             let seg_end = min(offset + want as u64, extent_end);
             let seg_len = (seg_end - seg_start) as usize;
-            let disk_offset = extent.offset + (seg_start - file_pos);
+            let disk_offset = extent.offset + (seg_start - extent_start);
 
             let chunk = DVec::<u8>::new_uninit(seg_len);
             let (chunk, n) = device.read_uncached(disk_offset, chunk)?;
@@ -120,7 +176,7 @@ impl<R: VfsRawMutex + 'static> VfsFile for FatFsFileInode<R> {
             o_buf.as_mut_slice()[dst..dst + seg_len]
                 .copy_from_slice(&chunk.as_slice()[..seg_len]);
             copied_end = seg_end;
-            file_pos = extent_end;
+            index += 1;
         }
         Ok((o_buf, (copied_end - offset) as usize))
     }
@@ -129,6 +185,9 @@ impl<R: VfsRawMutex + 'static> VfsFile for FatFsFileInode<R> {
             return Ok(0);
         }
         let mut file = self.file.lock();
+        // The cluster chain may change; rebuild the extent map before any
+        // reader can reuse it.
+        self.clear_extents();
         if offset > *self.size.lock() {
             let empty = vec![0; (offset - *self.size.lock()) as usize];
             file.seek(fatfs::SeekFrom::Start(*self.size.lock()))
@@ -211,6 +270,7 @@ impl<R: VfsRawMutex + 'static> VfsInode for FatFsFileInode<R> {
             return Ok(());
         }
         let mut file = self.file.lock();
+        self.clear_extents();
         file.seek(fatfs::SeekFrom::Start(len))
             .map_err(|_| VfsError::IoError)?;
         file.truncate().map_err(|_| VfsError::IoError)?;

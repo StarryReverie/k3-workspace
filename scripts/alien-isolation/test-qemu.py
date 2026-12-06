@@ -100,6 +100,14 @@ SCENARIOS = {
         marker="M9_MADV_OK",
         commands=(("/tests/madvise", r"(?m)^C_MADV_DONE rc=0\s*$"),),
     ),
+    # WILLNEED fills file pages without binding them; counters and a later
+    # access distinguish a prefetch hit from a load.
+    "madvise-willneed": Scenario(
+        "madvise-willneed",
+        2,
+        marker="M10_WILLNEED_OK",
+        commands=(("/tests/prefetch", r"(?m)^C_PREFETCH_DONE rc=0\s*$"),),
+    ),
     "disk-load": Scenario("disk-load", 2, disk_load=True, marker="M1_DISK_OK"),
     # Create a file through the FAT mount, close it (which flushes the block
     # cache), then read it back. The host checks the FAT image after QEMU exits.
@@ -151,6 +159,7 @@ ALIASES = {
         "smp-8",
         "pagecache",
         "madvise-dontneed",
+        "madvise-willneed",
         "disk-load",
         "fat-write",
         "blk-crash",

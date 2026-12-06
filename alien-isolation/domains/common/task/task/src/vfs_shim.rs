@@ -69,6 +69,14 @@ impl ShimFile {
             .ok_or(AlienError::EINVAL)?
             .invalidate(self.id, offset, len)
     }
+
+    /// Fill pages in `[offset, offset + len)` without mapping them.
+    pub(crate) fn prefetch(&self, offset: u64, len: usize) -> AlienResult<usize> {
+        VFS_DOMAIN
+            .get()
+            .ok_or(AlienError::EINVAL)?
+            .prefetch(self.id, offset, len)
+    }
 }
 
 /// Release a VFS page cache reference.

@@ -15,7 +15,7 @@ use vfscore::{
 /// `/proc/pagecache`: a fixed-width snapshot of the VFS page cache counters.
 pub struct PageCacheInfo;
 
-const LINES: usize = 8;
+const LINES: usize = 12;
 /// 24-byte label, 20-byte value, newline. The value width fits every `u64`.
 const INFO_LEN: u64 = (24 + 20 + 1) as u64 * LINES as u64;
 
@@ -46,6 +46,22 @@ impl PageCacheInfo {
             out,
             "{:<24}{:>20}",
             "invalidations", stats.invalidations
+        );
+        let _ = writeln!(
+            out,
+            "{:<24}{:>20}",
+            "prefetch_pages", stats.prefetch_pages
+        );
+        let _ = writeln!(
+            out,
+            "{:<24}{:>20}",
+            "prefetch_loads", stats.prefetch_loads
+        );
+        let _ = writeln!(out, "{:<24}{:>20}", "prefetch_hits", stats.prefetch_hits);
+        let _ = writeln!(
+            out,
+            "{:<24}{:>20}",
+            "prefetch_skips", stats.prefetch_skips
         );
         out
     }

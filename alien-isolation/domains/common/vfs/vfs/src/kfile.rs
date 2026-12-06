@@ -28,6 +28,9 @@ pub struct KernelFile {
     inode_id: u64,
     meta: KMeta,
     dentry: Arc<dyn VfsDentry>,
+    /// Serializes offset-based reads, writes and seeks on this open file.
+    /// `dup` shares the same `KernelFile`, so it shares this lock.
+    pos_lock: Mutex<()>,
 }
 
 pub type KMeta = Arc<Mutex<KernelFileMeta>, CustomStorge>;
@@ -72,6 +75,7 @@ impl KernelFile {
             meta,
             dentry,
             inode_id,
+            pos_lock: Mutex::new(()),
         }
     }
 
@@ -80,6 +84,7 @@ impl KernelFile {
             meta,
             dentry,
             inode_id,
+            pos_lock: Mutex::new(()),
         }
     }
 }
@@ -112,6 +117,18 @@ pub trait File: DowncastSync + Debug {
     fn get_open_flag(&self) -> OpenFlags {
         OpenFlags::O_RDONLY
     }
+    /// Lock that serializes offset-based operations on this open file.
+    fn position_lock(&self) -> Option<&Mutex<()>> {
+        None
+    }
+    /// Current file offset, for files that manage an offset.
+    fn get_pos(&self) -> Option<u64> {
+        None
+    }
+    /// Set the file offset. Returns false if the file has no offset.
+    fn set_pos(&self, _pos: u64) -> bool {
+        false
+    }
     fn dentry(&self) -> Arc<dyn VfsDentry>;
     fn inode(&self) -> Arc<dyn VfsInode>;
     /// Stable identity used by the VFS page cache, if the file has one.
@@ -136,6 +153,10 @@ impl_downcast!(sync  File);
 
 impl File for KernelFile {
     fn read(&self, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
+        // The syscall path uses `vfs_read`, which reserves the offset without
+        // holding a spin lock across I/O. This method remains for special
+        // files and other direct callers; do not hold `pos_lock` across the
+        // read.
         let pos = self.meta.lock().pos;
         let (buf, read) = self.read_at(pos, buf)?;
         self.meta.lock().pos += read as u64;
@@ -208,6 +229,7 @@ impl File for KernelFile {
 
     /// check for special file
     fn seek(&self, pos: SeekFrom) -> AlienResult<u64> {
+        let _guard = self.pos_lock.lock();
         let spos = &mut self.meta.lock().pos;
         let size = self.get_attr()?.st_size;
         let new_offset = match pos {
@@ -236,6 +258,16 @@ impl File for KernelFile {
 
     fn get_open_flag(&self) -> OpenFlags {
         self.meta.lock().open_flag
+    }
+    fn position_lock(&self) -> Option<&Mutex<()>> {
+        Some(&self.pos_lock)
+    }
+    fn get_pos(&self) -> Option<u64> {
+        Some(self.meta.lock().pos)
+    }
+    fn set_pos(&self, pos: u64) -> bool {
+        self.meta.lock().pos = pos;
+        true
     }
     fn dentry(&self) -> Arc<dyn VfsDentry> {
         self.dentry.clone()
