@@ -1,4 +1,5 @@
 use alloc::{string::String, sync::Weak, vec, vec::Vec};
+use core::cmp::{max, min};
 
 use fatfs::{Read, Seek, Write};
 use vfscore::{
@@ -75,6 +76,53 @@ impl<R: VfsRawMutex + 'static> VfsFile for FatFsFileInode<R> {
             buf = &mut buf[len..];
         }
         Ok((o_buf, count))
+    }
+
+    /// Fill one file page without inserting the data into the block cache.
+    ///
+    /// fatfs gives us the on-disk extent of every cluster. For each extent that
+    /// overlaps the page we ask the block device for an uncached read, so the
+    /// only copy of the file data lives in the VFS page cache. FAT metadata
+    /// (the FAT chain itself) still goes through the normal cached path.
+    fn read_page(&self, offset: u64, mut o_buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
+        let file_size = *self.size.lock();
+        if offset >= file_size {
+            return Ok((o_buf, 0));
+        }
+        let want = min(o_buf.len() as u64, file_size - offset) as usize;
+        let sb = self.attr.sb.upgrade().ok_or(VfsError::IoError)?;
+        let device = sb.device_file();
+
+        let mut file = self.file.lock();
+        let mut file_pos = 0u64;
+        let mut copied_end = offset;
+        for extent in file.extents() {
+            let extent = extent.map_err(|_| VfsError::IoError)?;
+            let extent_end = file_pos + extent.size as u64;
+            if extent_end <= offset {
+                file_pos = extent_end;
+                continue;
+            }
+            if file_pos >= offset + want as u64 {
+                break;
+            }
+            let seg_start = max(offset, file_pos);
+            let seg_end = min(offset + want as u64, extent_end);
+            let seg_len = (seg_end - seg_start) as usize;
+            let disk_offset = extent.offset + (seg_start - file_pos);
+
+            let chunk = DVec::<u8>::new_uninit(seg_len);
+            let (chunk, n) = device.read_uncached(disk_offset, chunk)?;
+            if n < seg_len {
+                return Err(VfsError::IoError);
+            }
+            let dst = (seg_start - offset) as usize;
+            o_buf.as_mut_slice()[dst..dst + seg_len]
+                .copy_from_slice(&chunk.as_slice()[..seg_len]);
+            copied_end = seg_end;
+            file_pos = extent_end;
+        }
+        Ok((o_buf, (copied_end - offset) as usize))
     }
     fn write_at(&self, offset: u64, buf: &DVec<u8>) -> VfsResult<usize> {
         if buf.is_empty() {

@@ -11,6 +11,22 @@ pub trait VfsFile: Send + Sync + DowncastSync {
     fn read_at(&self, _offset: u64, _buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
         Err(VfsError::NoSys)
     }
+    /// Read one page for the VFS page cache.
+    ///
+    /// The default implementation falls back to `read_at`, which is correct for
+    /// every filesystem. Filesystems that can fill a page more efficiently
+    /// override this.
+    fn read_page(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
+        self.read_at(offset, buf)
+    }
+    /// Read without populating any lower-level data cache.
+    ///
+    /// Used by filesystems that own the page cache and do not want a second
+    /// copy in the block cache. The default implementation falls back to
+    /// `read_at`.
+    fn read_uncached(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
+        self.read_at(offset, buf)
+    }
     fn write_at(&self, _offset: u64, _buf: &DVec<u8>) -> VfsResult<usize> {
         Err(VfsError::NoSys)
     }

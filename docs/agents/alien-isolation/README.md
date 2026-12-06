@@ -23,7 +23,7 @@
 | K3 PCIe 自主初始化 | PHY 阶段完成：寄存器取证、时钟门控、PHY 初始化与 PLL 锁定；链路训练暂缓 |
 | K3 板端回归 | 完成，`test-k3-board.py` 覆盖诊断、shell、存储、PCIe 降级与可选写 |
 | K3 AI 核心（A100） | M7 完成、M8-0/M8-1a/M8-3 完成：绑定、RVV 上下文、抢占、IME int8/int4/FP16 与 8 hart 并行可用，8 hart 合计约 886 G MAC/s；BF16、稀疏与 TCM 待推进，见 `plan/k3-ai-cores.md` |
-| LLM 运行时（llama2.c） | QEMU 2 核跑通：静态 musl C、只读文件 mmap、4 KiB 页缓存、TinyStories 260K 生成正确；`madvise`、预取策略与板端待推进，见 `plan/llm-prefetch.md` |
+| LLM 运行时（llama2.c） | QEMU 2 核跑通：静态 musl C、只读文件 mmap、VFS 4 KiB 页缓存、read/mmap 共用、块层整页读，TinyStories 260K 生成正确；`madvise`、预取策略与板端待推进，见 `plan/llm-prefetch.md` 与 `plan/vfs-page-cache.md` |
 
 K3 PCIe 的链路训练与真实 NVMe 验收按当前决定暂缓。已完成部分包括 Port4
 的时钟门控、DBI/PHY 访问与 PHY 初始化，记录见
@@ -80,6 +80,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`plan/roadmap.md`](plan/roadmap.md) | 从 vendor 到 K3 PCIe/NVMe 的粗略路线 |
 | [`plan/k3-ai-cores.md`](plan/k3-ai-cores.md) | K3 A100 AI 核心的硬件事实、研究发现与分阶段适配规划 |
 | [`plan/llm-prefetch.md`](plan/llm-prefetch.md) | 内存受限 LLM 推理的文件 mmap、页缓存预取、异步运行时与运行时移植规划 |
+| [`plan/vfs-page-cache.md`](plan/vfs-page-cache.md) | 文件页缓存从 task 域收敛到 VFS 域、read/mmap/预取共用与块层多块读规划 |
 
 新文档按主题放入子目录，不使用数字前缀。
 

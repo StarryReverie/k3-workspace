@@ -8,7 +8,8 @@ use basic::{
     vm::frame::FrameTracker,
     AlienError, AlienResult,
 };
-use memory_addr::{align_down_4k, align_up_4k};
+use interface::PageKey;
+use memory_addr::{align_down_4k, align_up_4k, PhysAddr};
 use page_table::MappingFlags;
 use ptable::{PhysPage, VmArea, VmAreaType};
 
@@ -76,6 +77,11 @@ pub fn do_mmap(
     let mut start = align_down_4k(start);
     let len = align_up_4k(len);
     let is_file = fd.is_some();
+    // The page cache is read-only in phase one: a writable file mapping would
+    // modify a cached frame without dirty tracking or write-back.
+    if is_file && prot.contains(ProtFlags::PROT_WRITE) {
+        return Err(AlienError::EINVAL);
+    }
     let mut mmap = task.mmap.lock();
 
     let v_range = if prot.contains(ProtFlags::PROT_EXEC) {
@@ -210,6 +216,9 @@ pub fn do_mprotect(addr: usize, len: usize, prot: u32) -> AlienResult<isize> {
     let task = current_task().unwrap();
     let mut mmap = task.mmap.lock();
     let region = mmap.get_region_mut(addr).ok_or(AlienError::EINVAL)?;
+    if region.fd.is_some() && prot.contains(ProtFlags::PROT_WRITE) {
+        return Err(AlienError::EINVAL);
+    }
     // no V flag
     let map_flags = from_prot(prot);
     // basic::println_color!(32, "mprotect: region:{:#x?}", region);
@@ -255,10 +264,10 @@ pub fn do_load_page_fault(addr: usize) -> AlienResult<()> {
     }
 
     let page_idx = (region.offset as u64 + (page - region.start) as u64) / FRAME_SIZE as u64;
-    let pa = crate::page_cache::get_or_load(file.inode_id(), page_idx, &file)?;
-    // The page cache owns the frame; this object only holds a mapping
+    let info = file.get_page(page_idx)?;
+    // The VFS page cache owns the frame; this object only holds a mapping
     // reference and releases it when the VmArea is dropped.
-    let frame = crate::page_cache::CachedPageRef::new(pa, file.inode_id(), page_idx);
+    let frame = CachedPageRef::new(info.pa, info.key, page_idx);
 
     let area = VmArea::new(
         page..page + FRAME_SIZE,
@@ -270,6 +279,56 @@ pub fn do_load_page_fault(addr: usize) -> AlienResult<()> {
         .map(VmAreaType::VmArea(area))
         .map_err(|_| AlienError::ENOMEM)?;
     Ok(())
+}
+
+/// A mapping reference to a page owned by the VFS page cache.
+///
+/// The VFS owns the frame; this object only borrows it for the lifetime of the
+/// `VmArea`. Dropping it releases the reference, which covers both `munmap`
+/// and address-space teardown at process exit.
+#[derive(Debug)]
+struct CachedPageRef {
+    frame: FrameTracker,
+    key: PageKey,
+    page_idx: u64,
+}
+
+impl CachedPageRef {
+    fn new(pa: usize, key: PageKey, page_idx: u64) -> Self {
+        Self {
+            frame: FrameTracker::from_phy_range(pa..pa + FRAME_SIZE),
+            key,
+            page_idx,
+        }
+    }
+}
+
+impl PhysPage for CachedPageRef {
+    fn phys_addr(&self) -> PhysAddr {
+        self.frame.start_phy_addr()
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        self.frame.as_slice_with(0)
+    }
+
+    fn as_mut_bytes(&mut self) -> &mut [u8] {
+        self.frame.as_mut_slice_with(0)
+    }
+
+    fn read_value_atomic(&self, offset: usize) -> usize {
+        self.frame.read_value_atomic(offset)
+    }
+
+    fn write_value_atomic(&mut self, offset: usize, value: usize) {
+        self.frame.write_value_atomic(offset, value);
+    }
+}
+
+impl Drop for CachedPageRef {
+    fn drop(&mut self) {
+        crate::vfs_shim::put_page(self.key, self.page_idx);
+    }
 }
 
 fn from_prot(prot_flags: ProtFlags) -> MappingFlags {

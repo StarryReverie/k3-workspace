@@ -74,6 +74,18 @@ impl BlkDeviceDomain for BlkDomain {
             .expect("failed to read block");
         Ok(data)
     }
+    fn read_blocks(&self, start: u32, _count: u16, mut data: DVec<u8>) -> AlienResult<DVec<u8>> {
+        #[cfg(feature = "crash")]
+        if basic::blk_crash_trick() {
+            panic!("blk crash trick");
+        }
+        self.blk
+            .get_must()
+            .lock()
+            .read_blocks(start as _, data.as_mut_slice())
+            .expect("failed to read blocks");
+        Ok(data)
+    }
     fn write_block(&self, block: u32, data: &DVec<u8>) -> AlienResult<usize> {
         self.blk
             .get_must()

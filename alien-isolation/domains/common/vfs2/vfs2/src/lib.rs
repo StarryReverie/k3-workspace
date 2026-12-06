@@ -20,7 +20,8 @@ use basic::{
     *,
 };
 use interface::{
-    define_unwind_for_VfsDomain, Basic, DomainType, InodeID, NetDomain, SocketID, VfsDomain,
+    define_unwind_for_VfsDomain, Basic, DomainType, InodeID, NetDomain, PageInfo, PageKey,
+    SocketID, VfsDomain,
 };
 use log::debug;
 use shared_heap::{DBox, DVec};

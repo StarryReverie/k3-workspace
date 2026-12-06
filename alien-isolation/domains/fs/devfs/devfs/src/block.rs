@@ -31,6 +31,14 @@ impl VfsFile for BLKDevice {
             .map_err(|_| VfsError::IoError)?;
         Ok((buf, len))
     }
+    fn read_uncached(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
+        let len = buf.len();
+        let buf = self
+            .device
+            .read_uncached(offset, buf)
+            .map_err(|_| VfsError::IoError)?;
+        Ok((buf, len))
+    }
     fn write_at(&self, offset: u64, buf: &DVec<u8>) -> VfsResult<usize> {
         self.device
             .write(offset, buf)

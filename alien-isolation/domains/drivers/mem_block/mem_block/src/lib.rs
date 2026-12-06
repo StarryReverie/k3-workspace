@@ -26,7 +26,7 @@ impl MemoryImg {
         }
     }
 
-    pub fn read_blocks(&self, block: u64, data: &mut [u8]) -> AlienResult<usize> {
+    pub fn read_dev_blocks(&self, block: u64, data: &mut [u8]) -> AlienResult<usize> {
         if data.len() % 512 != 0 {
             return Err(AlienError::EINVAL);
         }
@@ -40,7 +40,7 @@ impl MemoryImg {
         Ok(copy_end - copy_start)
     }
 
-    pub fn write_blocks(&self, block: u64, data: &[u8]) -> AlienResult<usize> {
+    pub fn write_dev_blocks(&self, block: u64, data: &[u8]) -> AlienResult<usize> {
         if data.len() % 512 != 0 {
             return Err(AlienError::EINVAL);
         }
@@ -79,11 +79,11 @@ impl BlkDeviceDomain for MemoryImg {
         Ok(())
     }
     fn read_block(&self, block: u32, mut data: DVec<u8>) -> AlienResult<DVec<u8>> {
-        self.read_blocks(block as _, data.as_mut_slice())?;
+        self.read_dev_blocks(block as _, data.as_mut_slice())?;
         Ok(data)
     }
     fn write_block(&self, block: u32, data: &DVec<u8>) -> AlienResult<usize> {
-        self.write_blocks(block as _, data.as_slice())
+        self.write_dev_blocks(block as _, data.as_slice())
     }
     fn get_capacity(&self) -> AlienResult<u64> {
         Ok(self.data.lock().size() as u64 / 512)

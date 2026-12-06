@@ -82,6 +82,28 @@ impl ShadowBlockDomain for ShadowBlockDomainImpl {
         }
     }
 
+    fn read_blocks(
+        &self,
+        start: u32,
+        count: u16,
+        data: DVec<u8>,
+    ) -> AlienResult<DVec<u8>> {
+        let blk = self.blk.get_must();
+        let len = data.len();
+        let res = blk.read_blocks(start, count, data);
+        match res {
+            Ok(res) => Ok(res),
+            Err(AlienError::DOMAINCRASH) => {
+                error!("domain crash, try restart domain");
+                basic::checkout_shared_data().unwrap();
+                println_color!(31, "try reread blocks");
+                let data = DVec::<u8>::new_uninit(len);
+                blk.read_blocks(start, count, data)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     fn write_block(&self, block: u32, data: &DVec<u8>) -> AlienResult<usize> {
         self.blk.get_must().write_block(block, data)
     }

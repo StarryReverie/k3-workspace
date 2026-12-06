@@ -10,7 +10,7 @@ use basic::{
     AlienResult,
 };
 use downcast_rs::{impl_downcast, DowncastSync};
-use interface::InodeID;
+use interface::{InodeID, PageKey};
 use shared_heap::DVec;
 use storage::CustomStorge;
 use vfs_common::meta::KernelFileMeta;
@@ -90,6 +90,9 @@ pub trait File: DowncastSync + Debug {
     fn read_at(&self, _offset: u64, _buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
         Err(LinuxErrno::ENOSYS)
     }
+    fn read_page(&self, offset: u64, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
+        self.read_at(offset, buf)
+    }
     fn write_at(&self, _offset: u64, _buf: &DVec<u8>) -> AlienResult<usize> {
         Err(LinuxErrno::ENOSYS)
     }
@@ -111,6 +114,10 @@ pub trait File: DowncastSync + Debug {
     }
     fn dentry(&self) -> Arc<dyn VfsDentry>;
     fn inode(&self) -> Arc<dyn VfsInode>;
+    /// Stable identity used by the VFS page cache, if the file has one.
+    fn page_cache_key(&self) -> Option<PageKey> {
+        None
+    }
     fn readdir(&self, _buf: &mut [u8]) -> AlienResult<usize> {
         Err(LinuxErrno::ENOSYS)
     }
@@ -150,6 +157,19 @@ impl File for KernelFile {
         }
         let inode = self.dentry.inode()?;
         let res = inode.read_at(offset, buf)?;
+        Ok(res)
+    }
+
+    fn read_page(&self, offset: u64, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
+        if buf.is_empty() {
+            return Ok((buf, 0));
+        }
+        let open_flag = self.meta.lock().open_flag;
+        if !open_flag.contains(OpenFlags::O_RDONLY) && !open_flag.contains(OpenFlags::O_RDWR) {
+            return Err(LinuxErrno::EPERM);
+        }
+        let inode = self.dentry.inode()?;
+        let res = inode.read_page(offset, buf)?;
         Ok(res)
     }
 
@@ -222,6 +242,25 @@ impl File for KernelFile {
     }
     fn inode(&self) -> Arc<dyn VfsInode> {
         self.dentry.inode().unwrap()
+    }
+    fn page_cache_key(&self) -> Option<PageKey> {
+        // Only regular files have page-cache identity. Character devices,
+        // block devices and directories must keep using their own read path.
+        if self.dentry.inode().ok()?.inode_type() != VfsNodeType::File {
+            return None;
+        }
+        let meta = self.meta.lock();
+        // FNV-1a over the filesystem domain name. Combined with the inode id
+        // inside that domain this identifies the file across separate opens.
+        let mut fs = 0xcbf2_9ce4_8422_2325u64;
+        for byte in meta.fs_domain_ident.iter() {
+            fs ^= *byte as u64;
+            fs = fs.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Some(PageKey {
+            fs,
+            inode: meta.real_inode_id,
+        })
     }
     fn readdir(&self, buf: &mut [u8]) -> AlienResult<usize> {
         let inode = self.inode();
