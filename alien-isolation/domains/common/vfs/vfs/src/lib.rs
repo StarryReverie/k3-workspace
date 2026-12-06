@@ -267,9 +267,18 @@ impl VfsDomain for VfsDomainImpl {
         if file.page_cache_key().is_none() {
             return file.read(buf);
         }
-        let pos = file.seek(SeekFrom::Current(0))?;
+        // Keep the position lookup, page-cache read and position update under
+        // one lock so concurrent reads on a shared fd cannot reuse the same
+        // offset.
+        let Some(lock) = file.position_lock() else {
+            return file.read(buf);
+        };
+        let _guard = lock.lock();
+        let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
         let (buf, n) = self.vfs_read_at(inode, pos, buf)?;
-        file.seek(SeekFrom::Start(pos + n as u64))?;
+        if !file.set_pos(pos + n as u64) {
+            return Err(AlienError::EINVAL);
+        }
         Ok((buf, n))
     }
     fn vfs_write_at(
@@ -287,14 +296,26 @@ impl VfsDomain for VfsDomainImpl {
 
     fn vfs_write(&self, inode: InodeID, buf: &DVec<u8>, w_len: usize) -> AlienResult<usize> {
         let file = get_file(inode).unwrap();
-        let pos = file.seek(SeekFrom::Current(0))?;
-        let res = if buf.len() != w_len {
+        if file.page_cache_key().is_none() {
+            return file.write(buf);
+        }
+        let owned;
+        let buf = if buf.len() != w_len {
             println_color!(31, "vfs_write: buf.len() != w_len");
-            let buf = DVec::from_slice(&buf.as_slice()[..w_len]);
-            file.write(&buf)?
+            owned = DVec::from_slice(&buf.as_slice()[..w_len]);
+            &owned
         } else {
-            file.write(buf)?
+            buf
         };
+        let Some(lock) = file.position_lock() else {
+            return file.write(buf);
+        };
+        let _guard = lock.lock();
+        let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
+        let res = file.write_at(pos, buf)?;
+        if !file.set_pos(pos + res as u64) {
+            return Err(AlienError::EINVAL);
+        }
         invalidate_file_pages(&file, pos, res);
         Ok(res)
     }
