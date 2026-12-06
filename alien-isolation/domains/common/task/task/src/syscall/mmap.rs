@@ -77,6 +77,11 @@ pub fn do_mmap(
     let mut start = align_down_4k(start);
     let len = align_up_4k(len);
     let is_file = fd.is_some();
+    // The page cache is read-only in phase one: a writable file mapping would
+    // modify a cached frame without dirty tracking or write-back.
+    if is_file && prot.contains(ProtFlags::PROT_WRITE) {
+        return Err(AlienError::EINVAL);
+    }
     let mut mmap = task.mmap.lock();
 
     let v_range = if prot.contains(ProtFlags::PROT_EXEC) {
@@ -211,6 +216,9 @@ pub fn do_mprotect(addr: usize, len: usize, prot: u32) -> AlienResult<isize> {
     let task = current_task().unwrap();
     let mut mmap = task.mmap.lock();
     let region = mmap.get_region_mut(addr).ok_or(AlienError::EINVAL)?;
+    if region.fd.is_some() && prot.contains(ProtFlags::PROT_WRITE) {
+        return Err(AlienError::EINVAL);
+    }
     // no V flag
     let map_flags = from_prot(prot);
     // basic::println_color!(32, "mprotect: region:{:#x?}", region);
