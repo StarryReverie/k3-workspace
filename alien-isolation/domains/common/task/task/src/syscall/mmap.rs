@@ -77,6 +77,11 @@ pub fn do_mmap(
     let mut start = align_down_4k(start);
     let len = align_up_4k(len);
     let is_file = fd.is_some();
+    // The page cache and fault paths address file mappings by page index, so
+    // a non-page-aligned offset would silently drop the sub-page part.
+    if is_file && offset % FRAME_SIZE != 0 {
+        return Err(AlienError::EINVAL);
+    }
     // The page cache is read-only in phase one: a writable file mapping would
     // modify a cached frame without dirty tracking or write-back.
     if is_file && prot.contains(ProtFlags::PROT_WRITE) {
@@ -316,10 +321,15 @@ pub fn do_mprotect(addr: usize, len: usize, prot: u32) -> AlienResult<isize> {
     let addr_start = align_down_4k(addr);
     let addr_end = align_up_4k(addr + len);
     for addr in (addr_start..addr_end).step_by(FRAME_SIZE) {
-        task.address_space
-            .lock()
-            .protect(addr..addr + FRAME_SIZE, map_flags)
-            .unwrap()
+        // File-backed mappings are populated lazily, so a page may not have a
+        // PTE yet. `VmSpace::protect` calls PTE::set_flags, which would make an
+        // unused entry present with a stale PPN, so only touch mapped pages.
+        // Keep query and protect under one address-space lock so a concurrent
+        // unmap cannot invalidate the check.
+        let mut address_space = task.address_space.lock();
+        if address_space.query(addr).is_ok() {
+            let _ = address_space.protect(addr..addr + FRAME_SIZE, map_flags);
+        }
     }
     Ok(0)
 }

@@ -52,12 +52,30 @@ int main(void)
     if (map == MAP_FAILED)
         return fail("mmap", errno);
 
+    /* mprotect on a lazily mapped file page must not panic the kernel. */
+    if (mprotect(map, 4096, PROT_READ) != 0)
+        return fail("mprotect-unmapped", errno);
+
+    /* Non-page-aligned file offsets are rejected instead of silently
+     * dropping the sub-page part. */
+    char *bad = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 1);
+    if (bad != MAP_FAILED || errno != EINVAL) {
+        if (bad != MAP_FAILED)
+            munmap(bad, 4096);
+        printf("C_MADV_FAIL unaligned offset rc=%p errno=%d\n", bad, errno);
+        return 1;
+    }
+
     char first = map[0];
     unsigned long mapped_before = pagecache_stat("mapped");
     unsigned long pages_before = pagecache_stat("pages");
 
     if (madvise(map, 4096, MADV_DONTNEED) != 0)
         return fail("madvise-dontneed", errno);
+
+    /* DONTNEED unmapped the page; mprotect must also tolerate that state. */
+    if (mprotect(map, 4096, PROT_READ) != 0)
+        return fail("mprotect-after-dontneed", errno);
 
     unsigned long mapped_after = pagecache_stat("mapped");
     unsigned long pages_after = pagecache_stat("pages");
