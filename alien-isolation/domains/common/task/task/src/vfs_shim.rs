@@ -79,6 +79,13 @@ impl ShimFile {
     }
 }
 
+/// Release offset gates owned by an exiting task.
+pub(crate) fn release_offsets(tid: usize) {
+    if let Some(vfs) = VFS_DOMAIN.get() {
+        let _ = vfs.release_task_offsets(tid);
+    }
+}
+
 /// Release a VFS page cache reference.
 ///
 /// This runs from `CachedPageRef::drop`, including address-space teardown, so

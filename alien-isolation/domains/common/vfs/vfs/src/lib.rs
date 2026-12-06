@@ -282,6 +282,14 @@ impl VfsDomain for VfsDomainImpl {
         Ok(())
     }
 
+    fn release_task_offsets(&self, tid: usize) -> AlienResult<()> {
+        let files: alloc::vec::Vec<_> = VFS_MAP.read().values().cloned().collect();
+        for file in files {
+            file.release_offset_owner(tid);
+        }
+        Ok(())
+    }
+
     fn invalidate(&self, inode: InodeID, offset: u64, len: usize) -> AlienResult<()> {
         let file = get_file(inode).ok_or(AlienError::EINVAL)?;
         if let Some(key) = file.page_cache_key() {

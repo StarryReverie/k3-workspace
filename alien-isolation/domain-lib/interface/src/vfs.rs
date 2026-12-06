@@ -149,6 +149,14 @@ pub trait VfsDomain: Basic + DowncastSync {
         Ok(())
     }
 
+    /// Release any offset gates still owned by `tid`.
+    ///
+    /// A task that exits while it is inside a VFS read or write must not leave
+    /// its per-open-file gate permanently owned.
+    fn release_task_offsets(&self, _tid: usize) -> AlienResult<()> {
+        Ok(())
+    }
+
     /// Drop unmapped pages of `inode` in `[offset, offset + len)`.
     fn invalidate(&self, _inode: InodeID, _offset: u64, _len: usize) -> AlienResult<()> {
         Err(AlienError::ENOSYS)

@@ -44,6 +44,9 @@ pub fn do_exit(exit_code: i32) -> AlienResult<isize> {
     if task.send_sigchld_when_exit || task.pid() == task.tid() {
         //send_signal(parent.pid, SignalNumber::SIGCHLD as usize);
     }
+    // Do not leave a per-open-file offset gate owned by a tid that is about
+    // to disappear.
+    crate::vfs_shim::release_offsets(task.tid());
     remove_task(task.tid()); // remove task from global task manager
     task.inner().status = TaskStatus::Terminated;
     drop(task);

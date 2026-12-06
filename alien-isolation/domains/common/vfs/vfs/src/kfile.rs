@@ -105,6 +105,23 @@ impl OffsetGate {
             }
         }
     }
+
+    /// Forget `tid` when its task exits. If it owned the gate, hand it to the
+    /// next waiter so the file does not stay locked forever.
+    pub(crate) fn release(&self, tid: usize) {
+        let mut state = self.state.lock();
+        state.waiters.retain(|waiter| *waiter != tid);
+        if state.owner != Some(tid) {
+            return;
+        }
+        state.owner = None;
+        while let Some(next) = state.waiters.pop_front() {
+            if basic::wake_up_wait_task(next).is_ok() {
+                state.owner = Some(next);
+                return;
+            }
+        }
+    }
 }
 
 impl Drop for OffsetGuard<'_> {
@@ -212,6 +229,8 @@ pub trait File: DowncastSync + Debug {
     fn offset_gate(&self) -> Option<&OffsetGate> {
         None
     }
+    /// Release an offset gate owned by a task that is exiting.
+    fn release_offset_owner(&self, _tid: usize) {}
     /// Current file offset, for files that manage an offset.
     fn get_pos(&self) -> Option<u64> {
         None
@@ -382,6 +401,9 @@ impl File for KernelFile {
     }
     fn offset_gate(&self) -> Option<&OffsetGate> {
         Some(&self.pos_gate)
+    }
+    fn release_offset_owner(&self, tid: usize) {
+        self.pos_gate.release(tid);
     }
     fn get_pos(&self) -> Option<u64> {
         Some(self.meta.lock().pos)
