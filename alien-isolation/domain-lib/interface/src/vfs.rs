@@ -114,6 +114,11 @@ pub trait VfsDomain: Basic + DowncastSync {
         Err(AlienError::ENOSYS)
     }
 
+    /// Drop unmapped pages of `inode` in `[offset, offset + len)`.
+    fn invalidate(&self, _inode: InodeID, _offset: u64, _len: usize) -> AlienResult<()> {
+        Err(AlienError::ENOSYS)
+    }
+
     /// Snapshot of the page cache counters.
     fn page_cache_stats(&self) -> AlienResult<PageCacheStats> {
         Err(AlienError::ENOSYS)

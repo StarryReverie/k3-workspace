@@ -245,6 +245,14 @@ impl VfsDomain for VfsDomainImpl {
         Ok(())
     }
 
+    fn invalidate(&self, inode: InodeID, offset: u64, len: usize) -> AlienResult<()> {
+        let file = get_file(inode).ok_or(AlienError::EINVAL)?;
+        if let Some(key) = file.page_cache_key() {
+            page_cache::invalidate(key, offset, len);
+        }
+        Ok(())
+    }
+
     fn page_cache_stats(&self) -> AlienResult<PageCacheStats> {
         Ok(page_cache::stats())
     }

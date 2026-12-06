@@ -56,6 +56,7 @@ pub trait TaskDomain: Basic + DowncastSync {
         offset: usize,
     ) -> AlienResult<isize>;
     fn do_munmap(&self, start: usize, len: usize) -> AlienResult<isize>;
+    fn do_madvise(&self, addr: usize, len: usize, advice: usize) -> AlienResult<isize>;
     fn do_sigaction(&self, signum: u8, act: usize, oldact: usize) -> AlienResult<isize>;
     fn do_sigprocmask(&self, how: usize, set: usize, oldset: usize) -> AlienResult<isize>;
     fn do_fcntl(&self, fd: usize, cmd: usize) -> AlienResult<(InodeID, usize)>;
