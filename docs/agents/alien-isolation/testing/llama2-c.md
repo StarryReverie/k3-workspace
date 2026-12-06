@@ -41,34 +41,63 @@ nix develop -c make -C alien-isolation/user/capps OUT=build/capps
 `do_mmap` 以前无论是否传入 fd，都会分配匿名页框并一次性映射全部页。现在：
 
 - 带 fd 的映射只登记 `MMapRegion`，不分配页框；
-- 缺页时 `do_load_page_fault` 计算文件偏移，通过 `ShimFile::read_at`
-  读入一页，映射为单页 `VmArea`；
+- 缺页时 `do_load_page_fault` 计算文件偏移，通过 VFS 页缓存
+  `get_page` 取得一页，映射为单页 `VmArea`；
 - 文件尾不足一页的部分补零；
 - 映射仍按 `prot` 设置权限，当前只验证 `PROT_READ`。
 
 读文件前会释放 `mmap` 锁，避免在缺页路径上持自旋锁睡眠。
 
-### 3.2 页缓存
+### 3.2 VFS 页缓存
 
-新增 `domains/common/task/task/src/page_cache.rs`：
+页缓存位于 `domains/common/vfs/vfs/src/page_cache.rs`，不再放在 task 域：
 
-- 键为 `(inode, page index)`，页大小 4 KiB；
+- 键为 `(PageKey, page index)`；`PageKey` 由文件系统域名哈希和 FS inode
+  组成，同一文件的不同打开句柄共享缓存；
+- 页大小 4 KiB，缓存持有 `FrameTracker`；
 - 状态为 `Loading/Ready/Failed`，同一页并发缺页时后到的任务睡眠，
   加载完成后统一唤醒，不会重复读盘；
-- 加载完成的帧由页缓存持有，用户映射使用非 owning 的 `CachedPageRef`
-  （内部为 `FrameTracker::from_phy_range`），因此缓存页就是映射页，
-  不再复制第二份；
-- 预算 32 MiB（8192 页）；只淘汰 `Ready` 且 `map_count == 0` 的页，
+- 用户映射使用非 owning 的 `CachedPageRef`，缓存页就是映射页，不再复制
+  第二份；
+- 预算 32 MiB（8192 页）；只淘汰 `Ready` 且 `map_refs == 0` 的页，
   已映射的权重页保持常驻；
-- 映射持有 `CachedPageRef`，`Drop` 时递减 `map_count`，因此进程不调用
-  `munmap` 直接退出也会释放映射引用。
+- `CachedPageRef::drop` 调用 `put_page`，因此 `munmap` 和进程退出都会
+  释放映射引用。
 
-### 3.3 匿名页清零
+`read()` 也走同一份页缓存：从缓存帧拷贝到用户缓冲，普通读仍有一次拷贝，
+mmap 才是零拷贝。只有 regular file 有页缓存身份；字符设备、块设备和目录
+继续走各自的读路径。
+
+### 3.3 页填充不进入块缓存
+
+`cache_blk` 仍保留 FAT 元数据缓存，但文件数据页的填充走
+`read_uncached`：
+
+```text
+VFS get_page 缺页
+  → KernelFile::read_page
+    → FsShimInode::read_page
+      → fatfs FatFsFileInode::read_page
+        → file.extents() 解析簇链
+          → 块设备 read_uncached
+            → cache_blk 命中则用缓存，未命中直接读设备且不插入 LRU
+```
+
+因此同一个文件页只在 VFS 页缓存中保留一份。`cache_blk` 只服务 FAT 表、
+目录项和非页缓存路径的小读。
+
+### 3.4 块层多块读
+
+`BlkDeviceDomain` 和 `ShadowBlockDomain` 增加 `read_blocks(start, count, data)`。
+默认实现按 512 B 循环；virtio 和 NVMe 覆盖为一次多扇区请求，SD 卡保留
+逐块循环。`cache_blk` 填充一个 4 KiB 页时只调用一次上层接口。
+
+### 3.5 匿名页清零
 
 `MAP_ANONYMOUS` 的页框来自空闲页分配器，可能残留上一个所有者的数据。
 `do_mmap` 现在在映射前清零，满足匿名映射的零填充语义。
 
-### 3.4 C 程序构建
+### 3.6 C 程序构建
 
 新增 `user/capps/`：
 
@@ -85,23 +114,25 @@ nix develop -c make -C alien-isolation/user/capps OUT=build/capps
 - 1 MiB `calloc` 返回全零；
 - 文件 `mmap(MAP_PRIVATE, PROT_READ)` 按需取页，权重读取正确；
 - 文件页二次映射命中页缓存（`mmap=aa`），`munmap` 正常释放；
+- `read()` 与 mmap 走同一份 VFS 页缓存；
+- 写入后重新读取的 `fat-write` 场景通过；
 - llama2.c 260K 模型生成连贯文本并正常退出。
 
 ## 5. 限制
 
 - 文件映射只支持只读 `MAP_PRIVATE`；`MAP_SHARED`、写入、COW 未实现。
-- 页缓存位于 task 域，与 `cache_blk` 的块缓存是两层；`map_count` 只在映射时
-  递增，尚未在 `munmap` 时递减，已映射页在进程退出后仍被钉住。
-- 映射引用由 `CachedPageRef` 的 `Drop` 释放，`munmap` 和进程退出都会
-  递减 `map_count`；仍缺少命中、未命中与淘汰统计。
+- 页缓存只实现了 `get_page/put_page`，还没有命中、未命中、淘汰统计。
+- 页缓存没有 generation；写路径只失效未映射页，已映射页在只读阶段不会
+  观察到写入。
 - 指令缺页仍按未处理异常 panic；只读数据映射不受影响。
 - 没有反向映射，缓存淘汰无法取消用户映射。
+- `vfs2` 只继承默认实现，页缓存接口返回 `ENOSYS`。
 - QEMU 的 `tok/s` 不可作为性能数据，需在板端重新测量。
 
 ## 6. 下一步
 
-1. 补页缓存统计（命中、未命中、淘汰），并在 `munmap` 时递减 `map_count`。
-2. 实现 `madvise(WILLNEED/DONTNEED)`，为预取策略提供标准入口。
-3. 补全 `munmap` 对懒映射页的回收。
+1. 补页缓存统计（命中、未命中、淘汰、映射页数）。
+2. 实现 `madvise(WILLNEED/DONTNEED)`，把 VFS 页缓存作为预取落点。
+3. 为写路径补 generation 和已映射页失效，再考虑脏页与写回。
 4. 在 K3 板端跑同一二进制，测量真实加载时间与吞吐。
 5. 用 stories15M 验证更大的映射与更明显的缺页开销。
