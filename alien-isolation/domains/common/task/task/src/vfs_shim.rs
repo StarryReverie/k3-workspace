@@ -61,6 +61,14 @@ impl ShimFile {
             .ok_or(AlienError::EINVAL)?
             .get_page(self.id, page_idx)
     }
+
+    /// Drop unmapped page cache entries in `[offset, offset + len)`.
+    pub(crate) fn invalidate_pages(&self, offset: u64, len: usize) -> AlienResult<()> {
+        VFS_DOMAIN
+            .get()
+            .ok_or(AlienError::EINVAL)?
+            .invalidate(self.id, offset, len)
+    }
 }
 
 /// Release a VFS page cache reference.

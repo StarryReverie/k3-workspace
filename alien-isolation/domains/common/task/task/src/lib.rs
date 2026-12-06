@@ -211,6 +211,10 @@ impl TaskDomain for TaskDomainImpl {
         syscall::mmap::do_munmap(start, len)
     }
 
+    fn do_madvise(&self, addr: usize, len: usize, advice: usize) -> AlienResult<isize> {
+        syscall::mmap::do_madvise(addr, len, advice)
+    }
+
     fn do_sigaction(&self, signum: u8, act: usize, oldact: usize) -> AlienResult<isize> {
         syscall::signal::do_sigaction(signum, act, oldact)
     }
