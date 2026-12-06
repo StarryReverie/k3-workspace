@@ -77,6 +77,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`testing/full-matrix.md`](testing/full-matrix.md) | 干净构建、全矩阵与板端回归结果 |
 | [`plan/roadmap.md`](plan/roadmap.md) | 从 vendor 到 K3 PCIe/NVMe 的粗略路线 |
 | [`plan/k3-ai-cores.md`](plan/k3-ai-cores.md) | K3 A100 AI 核心的硬件事实、研究发现与分阶段适配规划 |
+| [`plan/llm-prefetch.md`](plan/llm-prefetch.md) | 内存受限 LLM 推理的文件 mmap、页缓存预取、异步运行时与运行时移植规划 |
 
 新文档按主题放入子目录，不使用数字前缀。
 
