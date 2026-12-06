@@ -1,7 +1,7 @@
 # VFS 文件页缓存重构规划
 
 日期：2026-12-06
-状态：P0–P3 已落地；P4 的 `MADV_DONTNEED` 与 `MADV_WILLNEED` 已完成，后台预取与事件环待做
+状态：P0–P3 已落地；P4 的 `MADV_DONTNEED`/`MADV_WILLNEED` 已完成；并发与性能修复在当前 `madvise-willneed` 分支，待确认后合并
 范围：把文件页缓存从 task 域收敛到 VFS 域，让 `read()`、mmap 与预取共用同一份
 4 KiB 页；`cache_blk` 退回元数据缓存；块层补多块读。可写映射、COW 与写回
 放在后续阶段
@@ -186,6 +186,18 @@ resident_bytes`，通过 `VfsDomain::page_cache_stats` 返回，并由
 路径每次打开都会得到新的 FS inode id，导致 `PageKey` 不稳定，同一文件的
 第二次 `read()` 仍然未命中。
 
+### 4.2 并发与失败处理
+
+- `invalidate` 遇到 `Loading` 页时只设置 `invalidated`，不删除条目；
+  加载完成后丢弃结果、唤醒 waiter 并重试；
+- `Failed` 页在下一次 `get_or_load` 时移除并重试，LRU 优先淘汰 `Failed`；
+- `vfs_read`/`vfs_write` 在 `KernelFile::pos_lock` 下完成偏移读取、I/O 和
+  偏移更新，`dup` 共享同一把锁；
+- `mprotect` 只对已映射页调用 `protect`，避免把未使用 PTE 置为 present；
+- `mmap` 的文件 offset 必须页对齐；
+- fatfs 缓存整份 extent 表，顺序读取 O(N) 而不是每页 O(N) 扫描；
+- `resident_bytes` 只统计持有帧的页，`prefetch_hits` 刷新 LRU。
+
 ## 5. 各路径
 
 ### mmap
@@ -287,7 +299,9 @@ prefetch(inode, offset, len)
 - `7a80a4c`：拒绝可写文件映射；
 - `00c8dbc`：页缓存统计与 `/proc/pagecache`；
 - `2c25008`：文件映射 `MADV_DONTNEED`；
-- 当前阶段：`MADV_WILLNEED` 与预取统计（分支 `madvise-willneed`，待确认后合并）。
+- 当前分支 `madvise-willneed`：`MADV_WILLNEED`、预取统计，以及
+  `invalidate`/`Loading` 竞态、失败页重试、`pos_lock`、`mprotect`、
+  offset 对齐和 fatfs extent 缓存修复（待确认后合并）。
 
 P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据缓存。
 
@@ -300,8 +314,9 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | `domain-lib/interface/src/fs.rs` | `read_page/read_uncached/page_cacheable` 默认实现 |
 | `rvfs-ref/vfscore-ref` | `VfsFile::read_page/read_uncached/page_cacheable` 默认实现 |
 | `domains/common_lib/vfs_common/src/shim.rs` | `FsShimInode` 转发与 dentry 缓存 |
-| `domains/common/vfs/vfs/src/page_cache.rs` | 新页缓存、预取与统计 |
+| `domains/common/vfs/vfs/src/page_cache.rs` | 新页缓存、预取、统计与 `invalidated` 状态 |
 | `domains/common/vfs/vfs/src/lib.rs` | 实现新接口 |
+| `domains/common/vfs/vfs/src/kfile.rs` | 页缓存键、`pos_lock` 与位置原子更新 |
 | `domains/common/task/task/src/syscall/mmap.rs` | `get_page`、`CachedPageRef`、`do_madvise` |
 | `domains/common/task/task/src/vfs_shim.rs` | 包装 `get_page/put_page/invalidate/prefetch` |
 | `domains/common/task/task/src/page_cache.rs` | 删除 |
@@ -322,6 +337,13 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | `put_page` 在 Drop 里执行 | 只做短临界区递减，不分配、不睡眠、不释放帧 |
 | VFS 域热替换 | 换域前等待在途 `get_page`；`put_page` 幂等，按键递减 |
 | 锁顺序 | 页缓存锁、FS 锁、块层锁固定顺序；填充不持页缓存锁读盘 |
+| `invalidate` 与 `Loading` | `Loading` 页设置 `invalidated`，加载后重试，不删除 waiter |
+| 失败页 | `Failed` 页下一次访问移除并重试，LRU 优先淘汰 |
+| 偏移并发 | `KernelFile::pos_lock` 串行化 read/write/seek；`dup` 共享 |
+| `mprotect` 未映射页 | 只对 `query` 成功的页调用 `protect`，VMA 权限先更新 |
+| `mmap` offset | 文件映射要求页对齐 |
+| fatfs extent 内存 | extent 表按簇数增长；大文件需评估上限或分段加载 |
+| `PageInfo.pa` | 当前按可直接解引用的地址使用，依赖恒等映射；后续区分 PA 与内核 VA |
 | 填充仍有一份拷贝 | 接受；`read_page` 只解决块缓存重复，不承诺零拷贝 |
 | 写一致性 | 写与 `truncate` 失效未映射页；`unlink` 待补 |
 | `DONTNEED` 范围 | 只支持 file-backed 只读映射；匿名、跨 region、其他 advice 返回 `EINVAL` |

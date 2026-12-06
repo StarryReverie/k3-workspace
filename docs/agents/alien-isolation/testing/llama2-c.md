@@ -179,10 +179,26 @@ madvise(addr, len, MADV_WILLNEED)
 | 文件 | 内容 |
 |---|---|
 | `hello.c` | 静态 musl 冒烟测试：时钟、堆、`stat`、`open/read`、匿名页清零 |
-| `madvise.c` | 文件映射 `MADV_DONTNEED`、页缓存计数变化与匿名映射 `EINVAL` |
+| `madvise.c` | 文件映射 `MADV_DONTNEED`、页缓存计数变化与匿名映射 `EINVAL`；含 `mprotect` 与未对齐 offset 检查 |
 | `prefetch.c` | 文件映射 `MADV_WILLNEED`、预取统计与后续访问命中 |
 | `llama2/run.c` | 上游 llama2.c，提交 `350e04fe`，MIT |
 | `Makefile` | 交叉编译，`-static`，llama2 目标放宽 C23 之前的隐式声明 |
+
+### 3.10 稳定性修复
+
+- `page_cache::invalidate` 不再删除 `Loading` 页；命中在途加载时设置
+  `invalidated`，加载完成后丢弃结果并重试，避免 `unwrap` panic 和 waiter
+  永久睡眠；
+- `Failed` 页在下一次 `get_or_load` 时移除并重试，LRU 也优先淘汰 `Failed`
+  条目；
+- `vfs_read`/`vfs_write` 在 `KernelFile` 的 `pos_lock` 下完成“取偏移 →
+  读写 → 更新偏移”，`dup` 共享同一把锁；
+- `mprotect` 只对已映射页调用 `protect`；未映射文件页只更新 VMA 权限，
+  避免把未使用的 PTE 置为 present；
+- `mmap` 对文件映射的 `offset` 要求页对齐，和 Linux 一致；
+- fatfs 页读取缓存整份 extent 表，顺序访问不再每页从第一个簇扫描；
+  写和 `truncate` 会使缓存失效；
+- `resident_bytes` 只统计持有帧的页，`prefetch_hits` 会刷新 LRU。
 
 ## 4. 已验证
 
@@ -203,6 +219,9 @@ madvise(addr, len, MADV_WILLNEED)
 - 预取后第一次访问命中，`hits` 增加且 `misses` 不变；
 - 匿名映射 `MADV_WILLNEED` 返回 0；
 - `test-qemu.py madvise-willneed` 场景通过；
+- 未触页的文件映射调用 `mprotect` 不再 panic；
+- `MADV_DONTNEED` 后再调用 `mprotect` 不再 panic；
+- 非页对齐的文件 `mmap` offset 返回 `EINVAL`；
 - 写入后重新读取的 `fat-write` 场景通过；
 - llama2.c 260K 模型生成连贯文本并正常退出。
 
@@ -215,6 +234,11 @@ madvise(addr, len, MADV_WILLNEED)
 - `MADV_NORMAL/RANDOM/SEQUENTIAL` 目前只是接受并返回 0，还没有影响预读策略。
 - 页缓存没有 generation；写路径只失效未映射页，已映射页在只读阶段不会
   观察到写入。
+- `invalidate` 遇到 `Loading` 页时只标记、不删除，加载完成后会重试；写与
+  加载的极端并发下可能产生额外一次读盘。
+- fatfs extent 表按文件缓存；大文件会占用与簇数成正比的内存，写和
+  `truncate` 会使其失效。
+- `PageInfo.pa` 仍按“物理地址可直接解引用”使用，依赖当前内核的恒等映射。
 - 指令缺页仍按未处理异常 panic；只读数据映射不受影响。
 - 没有反向映射，缓存淘汰无法取消用户映射；`DONTNEED` 依靠调用者自己的
   VMA 逐页 unmap，不需要全局 rmap。
@@ -226,7 +250,10 @@ madvise(addr, len, MADV_WILLNEED)
 
 1. 把 `MADV_WILLNEED` 的同步填充改成后台任务，避免阻塞调用线程。
 2. 增加预取命中率和在途页数，接入用户态策略守护进程。
-3. 评估匿名映射 `DONTNEED`：逐页匿名 `VmArea` + 零页重填。
-4. 为写路径补 generation 和已映射页失效，再考虑脏页与写回。
-5. 在 K3 板端跑同一二进制，测量真实加载时间与吞吐。
-6. 用 stories15M 验证更大的映射与更明显的缺页开销。
+3. 增加并发压力测试：`WILLNEED`/`read` 与 `DONTNEED`/`write`/`truncate`
+   并发执行，覆盖 `invalidated` 和位置锁路径。
+4. 评估匿名映射 `DONTNEED`：逐页匿名 `VmArea` + 零页重填。
+5. 为写路径补 generation 和已映射页失效，再考虑脏页与写回。
+6. 明确 `PageInfo.pa` 的物理地址/内核虚拟地址边界，适配非恒等映射。
+7. 在 K3 板端跑同一二进制，测量真实加载时间与吞吐。
+8. 用 stories15M 验证更大的映射与更明显的缺页开销。
