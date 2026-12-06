@@ -27,6 +27,10 @@ use crate::kfile::File;
 /// regardless of this budget.
 const MAX_CACHED_PAGES: usize = 8192;
 
+/// A synchronous `WILLNEED` blocks the caller. Keep one call bounded so a
+/// large hint cannot stall the process for an unbounded amount of I/O.
+const MAX_PREFETCH_PAGES: u64 = 1024;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageState {
     Loading,
@@ -51,6 +55,10 @@ struct PageCache {
     misses: u64,
     evictions: u64,
     invalidations: u64,
+    prefetch_pages: u64,
+    prefetch_loads: u64,
+    prefetch_hits: u64,
+    prefetch_skips: u64,
 }
 
 static PAGE_CACHE: Lazy<Mutex<PageCache>> = Lazy::new(|| {
@@ -61,6 +69,10 @@ static PAGE_CACHE: Lazy<Mutex<PageCache>> = Lazy::new(|| {
         misses: 0,
         evictions: 0,
         invalidations: 0,
+        prefetch_pages: 0,
+        prefetch_loads: 0,
+        prefetch_hits: 0,
+        prefetch_skips: 0,
     })
 });
 
@@ -178,6 +190,65 @@ pub fn invalidate_all(key: PageKey) {
     cache.invalidations += (before - cache.pages.len()) as u64;
 }
 
+/// Fill pages in `[offset, offset + len)` without keeping any reference.
+///
+/// Returns the number of pages actually loaded. Pages already ready count as
+/// prefetch hits; pages currently loading or failed are skipped.
+pub fn prefetch(
+    key: PageKey,
+    offset: u64,
+    len: usize,
+    file: &dyn File,
+) -> AlienResult<usize> {
+    if len == 0 {
+        return Ok(0);
+    }
+    let size = file.get_attr()?.st_size;
+    if offset >= size {
+        return Ok(0);
+    }
+    let len = min(len as u64, size - offset) as usize;
+    let page_size = FRAME_SIZE as u64;
+    let start = offset / page_size;
+    let end = min(
+        (offset + len as u64 + page_size - 1) / page_size,
+        start + MAX_PREFETCH_PAGES,
+    );
+
+    let mut loaded = 0;
+    for page_idx in start..end {
+        let load = {
+            let mut cache = PAGE_CACHE.lock();
+            cache.prefetch_pages += 1;
+            match cache.pages.get(&(key, page_idx)) {
+                Some(page) if page.state == PageState::Ready => {
+                    cache.prefetch_hits += 1;
+                    false
+                }
+                Some(page) if page.state == PageState::Loading => {
+                    cache.prefetch_skips += 1;
+                    false
+                }
+                _ => true,
+            }
+        };
+        if !load {
+            continue;
+        }
+        match get_or_load(key, page_idx, file) {
+            Ok(_) => {
+                put(key, page_idx);
+                loaded += 1;
+                PAGE_CACHE.lock().prefetch_loads += 1;
+            }
+            Err(_) => {
+                PAGE_CACHE.lock().prefetch_skips += 1;
+            }
+        }
+    }
+    Ok(loaded)
+}
+
 /// Snapshot of the cache counters.
 pub fn stats() -> PageCacheStats {
     let cache = PAGE_CACHE.lock();
@@ -200,6 +271,10 @@ pub fn stats() -> PageCacheStats {
         misses: cache.misses,
         evictions: cache.evictions,
         invalidations: cache.invalidations,
+        prefetch_pages: cache.prefetch_pages,
+        prefetch_loads: cache.prefetch_loads,
+        prefetch_hits: cache.prefetch_hits,
+        prefetch_skips: cache.prefetch_skips,
         resident_bytes: pages.saturating_mul(FRAME_SIZE as u64),
     }
 }

@@ -52,6 +52,14 @@ pub struct PageCacheStats {
     pub evictions: u64,
     /// Pages dropped by write/truncate invalidation.
     pub invalidations: u64,
+    /// Pages requested through `prefetch`.
+    pub prefetch_pages: u64,
+    /// Prefetch requests that filled a page.
+    pub prefetch_loads: u64,
+    /// Prefetch requests that found a ready page.
+    pub prefetch_hits: u64,
+    /// Prefetch requests skipped because the page was loading or failed.
+    pub prefetch_skips: u64,
     /// `pages * 4 KiB`.
     pub resident_bytes: u64,
 }
@@ -116,6 +124,14 @@ pub trait VfsDomain: Basic + DowncastSync {
 
     /// Drop unmapped pages of `inode` in `[offset, offset + len)`.
     fn invalidate(&self, _inode: InodeID, _offset: u64, _len: usize) -> AlienResult<()> {
+        Err(AlienError::ENOSYS)
+    }
+
+    /// Fill pages in `[offset, offset + len)` without creating a user mapping.
+    ///
+    /// Returns the number of pages actually loaded. This is a hint: already
+    /// cached pages are counted as hits, and pages being loaded are skipped.
+    fn prefetch(&self, _inode: InodeID, _offset: u64, _len: usize) -> AlienResult<usize> {
         Err(AlienError::ENOSYS)
     }
 

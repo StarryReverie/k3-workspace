@@ -253,6 +253,12 @@ impl VfsDomain for VfsDomainImpl {
         Ok(())
     }
 
+    fn prefetch(&self, inode: InodeID, offset: u64, len: usize) -> AlienResult<usize> {
+        let file = get_file(inode).ok_or(AlienError::EINVAL)?;
+        let key = file.page_cache_key().ok_or(AlienError::EINVAL)?;
+        page_cache::prefetch(key, offset, len, file.as_ref())
+    }
+
     fn page_cache_stats(&self) -> AlienResult<PageCacheStats> {
         Ok(page_cache::stats())
     }
