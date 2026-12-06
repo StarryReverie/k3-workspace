@@ -35,6 +35,27 @@ pub struct PageInfo {
     pub key: PageKey,
 }
 
+/// Counters exposed by the VFS page cache.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PageCacheStats {
+    /// Number of cached pages, including pages that are still loading.
+    pub pages: u64,
+    /// Pages with at least one outstanding `get_page` reference.
+    pub mapped: u64,
+    /// Pages currently being filled.
+    pub loading: u64,
+    /// `get_page` calls that found a ready page.
+    pub hits: u64,
+    /// `get_page` calls that had to start a fill.
+    pub misses: u64,
+    /// Pages dropped by the LRU.
+    pub evictions: u64,
+    /// Pages dropped by write/truncate invalidation.
+    pub invalidations: u64,
+    /// `pages * 4 KiB`.
+    pub resident_bytes: u64,
+}
+
 pub struct DirEntryWrapper {
     /// ino is an inode number
     pub ino: u64,
@@ -90,6 +111,11 @@ pub trait VfsDomain: Basic + DowncastSync {
 
     /// Release one reference obtained from `get_page`.
     fn put_page(&self, _key: PageKey, _page_idx: u64) -> AlienResult<()> {
+        Err(AlienError::ENOSYS)
+    }
+
+    /// Snapshot of the page cache counters.
+    fn page_cache_stats(&self) -> AlienResult<PageCacheStats> {
         Err(AlienError::ENOSYS)
     }
 

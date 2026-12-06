@@ -11,6 +11,12 @@ pub trait VfsFile: Send + Sync + DowncastSync {
     fn read_at(&self, _offset: u64, _buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
         Err(VfsError::NoSys)
     }
+    /// Whether the VFS page cache may keep this file's data.
+    ///
+    /// Pseudo filesystems with dynamic contents override this to `false`.
+    fn page_cacheable(&self) -> bool {
+        true
+    }
     /// Read one page for the VFS page cache.
     ///
     /// The default implementation falls back to `read_at`, which is correct for

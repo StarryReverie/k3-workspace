@@ -11,12 +11,14 @@ use vfscore::{dentry::VfsDentry, error::VfsError, utils::VfsTimeSpec};
 
 use crate::{
     filesystem::SystemSupportFS, interrupt::InterruptRecord, mem::MemInfo, mounts::MountInfo,
+    pagecache::PageCacheInfo,
 };
 
 mod filesystem;
 mod interrupt;
 mod mem;
 mod mounts;
+mod pagecache;
 
 type ProcFsDomain = GenericFsDomain;
 type ProcFs = dynfs::DynFs<CommonFsProviderImpl, Mutex<()>>;
@@ -55,6 +57,9 @@ fn mount_func(root_dt: &Arc<dyn VfsDentry>) {
         .unwrap();
     root_inode
         .add_file_manually("mounts", Arc::new(MountInfo), "r--r--r--".into())
+        .unwrap();
+    root_inode
+        .add_file_manually("pagecache", Arc::new(PageCacheInfo), "r--r--r--".into())
         .unwrap();
     root_inode
         .add_file_manually(

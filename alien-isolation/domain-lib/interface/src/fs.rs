@@ -62,6 +62,10 @@ pub trait FsDomain: Basic + DowncastSync {
     ) -> AlienResult<(DVec<u8>, usize)> {
         self.read_at(inode, offset, buf)
     }
+    /// Whether the VFS page cache may keep this inode's data.
+    fn page_cacheable(&self, _inode: InodeID) -> AlienResult<bool> {
+        Ok(true)
+    }
     fn write_at(&self, inode: InodeID, offset: u64, buf: &DVec<u8>) -> AlienResult<usize>;
     fn readdir(
         &self,

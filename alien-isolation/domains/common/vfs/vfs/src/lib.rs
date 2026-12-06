@@ -25,8 +25,8 @@ use basic::{
     *,
 };
 use interface::{
-    define_unwind_for_VfsDomain, Basic, DomainType, InodeID, NetDomain, PageInfo, PageKey,
-    SocketID, VfsDomain,
+    define_unwind_for_VfsDomain, Basic, DomainType, InodeID, NetDomain, PageCacheStats, PageInfo,
+    PageKey, SocketID, VfsDomain,
 };
 use log::debug;
 use shared_heap::{DBox, DVec};
@@ -243,6 +243,10 @@ impl VfsDomain for VfsDomainImpl {
     fn put_page(&self, key: PageKey, page_idx: u64) -> AlienResult<()> {
         page_cache::put(key, page_idx);
         Ok(())
+    }
+
+    fn page_cache_stats(&self) -> AlienResult<PageCacheStats> {
+        Ok(page_cache::stats())
     }
     fn vfs_read(&self, inode: InodeID, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
         let file = get_file(inode).ok_or(AlienError::EINVAL)?;

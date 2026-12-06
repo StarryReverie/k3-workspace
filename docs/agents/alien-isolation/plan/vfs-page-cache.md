@@ -1,7 +1,7 @@
 # VFS 文件页缓存重构规划
 
 日期：2026-12-06
-状态：P0、P1、P1b、P2 已落地并通过 QEMU 回归；P3、P4 待做
+状态：P0、P1、P1b、P2、P3 的统计部分已落地并通过 QEMU 回归；预取与域替换屏障待做
 范围：把文件页缓存从 task 域收敛到 VFS 域，让 `read()`、mmap 与预取共用同一份
 4 KiB 页；`cache_blk` 退回元数据缓存；块层补多块读。可写映射、COW 与写回
 放在后续阶段
@@ -76,31 +76,51 @@ pub struct PageInfo {
     pub key: PageKey,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PageCacheStats {
+    pub pages: u64,
+    pub mapped: u64,
+    pub loading: u64,
+    pub hits: u64,
+    pub misses: u64,
+    pub evictions: u64,
+    pub invalidations: u64,
+    pub resident_bytes: u64,
+}
+
 pub trait VfsDomain {
     fn get_page(&self, inode: InodeID, page_idx: u64) -> AlienResult<PageInfo>;
     fn put_page(&self, key: PageKey, page_idx: u64) -> AlienResult<()>;
+    fn page_cache_stats(&self) -> AlienResult<PageCacheStats>;
 }
 ```
 
 `PageInfo` 只携带物理地址、长度和缓存键，不携带指针；帧由 VFS 持有，task
-只做非 owning 映射。`prefetch`、显式 `invalidate` 与 `page_cache_stats` 是
-P3/P4 的接口，当前由 VFS 内部调用失效逻辑，尚未暴露到 trait。
+只做非 owning 映射。`prefetch` 与显式 `invalidate` 是 P4 的接口，当前由
+VFS 内部调用失效逻辑，尚未暴露到 trait。
 
 ### 3.2 文件抽象
 
-在 `vfscore::VfsFile` 增加带默认实现的 `read_page`：
+在 `vfscore::VfsFile` 增加带默认实现的 `read_page`、`read_uncached` 和
+`page_cacheable`：
 
 ```rust
-fn read_page(&self, offset: u64, buf: &mut [u8]) -> VfsResult<usize> {
-    let dvec = DVec::<u8>::new_uninit(buf.len());
-    let (dvec, n) = self.read_at(offset, dvec)?;
-    buf[..n].copy_from_slice(&dvec.as_slice()[..n]);
-    Ok(n)
+fn read_page(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
+    self.read_at(offset, buf)
+}
+
+fn read_uncached(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
+    self.read_at(offset, buf)
+}
+
+fn page_cacheable(&self) -> bool {
+    true
 }
 ```
 
-- ramfs、procfs、devfs 不实现，直接用默认值；
-- fatfs 覆盖，避免走块缓存的数据 LRU；
+- ramfs、devfs 不实现，直接用默认值；
+- fatfs 覆盖 `read_page`，避免走块缓存的数据 LRU；
+- procfs 覆盖 `page_cacheable` 返回 `false`，动态内容不进页缓存；
 - VFS 页缓存只调 `file.read_page`，不关心底下是什么文件系统。
 
 `domain-lib/interface/src/fs.rs` 的 `FsDomain` 增加同样的默认方法，由
@@ -149,6 +169,13 @@ struct PageCache {
 - 淘汰：`Ready && map_refs == 0`，按 LRU；
 - 预算当前为 32 MiB（8192 页），后续做成可配置；
 - 还没有 `dirty` 与 `generation`；写路径只失效未映射页。
+
+### 4.1 统计
+
+页缓存维护 `pages/mapped/loading/hits/misses/evictions/invalidations/
+resident_bytes`，通过 `VfsDomain::page_cache_stats` 返回，并由
+`/proc/pagecache` 以固定宽度文本导出。`procfs` 的文件通过
+`VfsFile::page_cacheable` 返回 `false`，避免动态内容被缓存后读不到新计数。
 
 ## 5. 各路径
 
@@ -205,7 +232,7 @@ prefetch(inode, offset, len, priority)
 | P1 | VFS 页缓存、`get_page/put_page`、mmap 接入、删除 task 页缓存 | 已完成 | llama2 正常；同一页只有一份；退出递减引用 |
 | P1b | fatfs 覆盖 `read_page`；块层 uncached 填充 | 已完成 | mmap 页不再进入 `cache_blk` 数据 LRU |
 | P2 | `read()` 走页缓存；写路径失效 | 已完成（只读阶段） | read 与 mmap 看到同一份数据 |
-| P3 | 统计、淘汰、进程退出、域热替换屏障 | 待做 | 反复 map/exit，缓存有界且可观测 |
+| P3 | 统计、淘汰、进程退出、域热替换屏障 | 统计与淘汰已完成；域替换屏障待做 | 反复 map/exit，缓存有界且可观测 |
 | P4 | `prefetch`、`madvise`、事件环 | 待做 | 命中率与加载时间可测 |
 
 实现提交：
@@ -213,7 +240,9 @@ prefetch(inode, offset, len, priority)
 - `2015ee5`：页缓存移到 VFS，mmap 接入；
 - `3bc3a4a`：fatfs `read_page` + 块层 `read_uncached`；
 - `5752df8`：`read()` 走页缓存；
-- `95d8c60`：块层一次读整页。
+- `95d8c60`：块层一次读整页；
+- `7a80a4c`：拒绝可写文件映射；
+- 当前阶段：页缓存统计与 `/proc/pagecache`。
 
 P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据缓存。
 
@@ -221,11 +250,11 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 
 | 文件 | 改动 |
 |---|---|
-| `domain-lib/interface/src/vfs.rs` | `PageKey`、`PageInfo`、`get_page/put_page` |
-| `domain-lib/interface/src/fs.rs` | `read_page` 默认实现 |
-| `rvfs-ref/vfscore-ref` | `VfsFile::read_page` 默认实现 |
-| `domains/common_lib/vfs_common/src/shim.rs` | `FsShimInode::read_page` 转发 |
-| `domains/common/vfs/vfs/src/page_cache.rs` | 新页缓存 |
+| `domain-lib/interface/src/vfs.rs` | `PageKey`、`PageInfo`、`PageCacheStats`、`get_page/put_page/page_cache_stats` |
+| `domain-lib/interface/src/fs.rs` | `read_page/read_uncached/page_cacheable` 默认实现 |
+| `rvfs-ref/vfscore-ref` | `VfsFile::read_page/read_uncached/page_cacheable` 默认实现 |
+| `domains/common_lib/vfs_common/src/shim.rs` | `FsShimInode` 转发与 dentry 缓存 |
+| `domains/common/vfs/vfs/src/page_cache.rs` | 新页缓存与统计 |
 | `domains/common/vfs/vfs/src/lib.rs` | 实现新接口 |
 | `domains/common/task/task/src/syscall/mmap.rs` | `get_page` + `CachedPageRef` |
 | `domains/common/task/task/src/vfs_shim.rs` | 包装 `get_page/put_page` |
@@ -233,10 +262,11 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | `domain-lib/interface/src/block.rs` | `read_blocks` |
 | `domains/drivers/cache_blk` | 4 KiB 条目、uncached 入口 |
 | `rvfs-ref/fat-vfs-ref` | fatfs 覆盖 `read_page` |
+| `domains/fs/procfs/procfs/src/pagecache.rs` | `/proc/pagecache` 统计文件 |
 | `domains/common/syscall/syscall/src/task/resource.rs` | `madvise` 实现 |
 
-`vfs2` 先给默认实现返回 `ENOSYS`，避免破坏现有磁盘加载测试。`madvise`、
-`prefetch` 与统计列在 P4，尚未实现。
+`vfs2` 先给默认实现返回 `ENOSYS`，避免破坏现有磁盘加载测试。`madvise` 与
+`prefetch` 列在 P4，尚未实现。
 
 ## 8. 风险
 
@@ -255,11 +285,12 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 
 1. 页缓存预算：当前仍是 32 MiB（8192 页），是否提高到 128 MiB 或按 RAM
    比例配置。
-2. `cache_blk` 预算：文件数据页已不再进入 LRU，但 64 MiB 的块缓存仍然
+2. 统计粒度：当前是全局快照，是否按文件、按进程或按映射拆分。
+3. `cache_blk` 预算：文件数据页已不再进入 LRU，但 64 MiB 的块缓存仍然
    只为元数据服务，后续可以缩小。
-3. `vfs2` 是否同步实现页缓存；当前只继承默认实现，新接口返回 `ENOSYS`。
-4. 写路径放在比赛后还是毕设内完成；当前只失效未映射页。
-5. `madvise` 的优先级和事件环格式。
+4. `vfs2` 是否同步实现页缓存；当前只继承默认实现，新接口返回 `ENOSYS`。
+5. 写路径放在比赛后还是毕设内完成；当前只失效未映射页。
+6. `madvise` 的优先级和事件环格式。
 
 ## 10. 暂不做
 

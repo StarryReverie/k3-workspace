@@ -17,7 +17,7 @@ use core::cmp::min;
 use basic::{
     config::FRAME_SIZE, sync::Mutex, vm::frame::FrameTracker, AlienError, AlienResult,
 };
-use interface::PageKey;
+use interface::{PageCacheStats, PageKey};
 use shared_heap::DVec;
 use spin::Lazy;
 
@@ -47,12 +47,20 @@ struct CachedPage {
 struct PageCache {
     pages: BTreeMap<(PageKey, u64), CachedPage>,
     clock: u64,
+    hits: u64,
+    misses: u64,
+    evictions: u64,
+    invalidations: u64,
 }
 
 static PAGE_CACHE: Lazy<Mutex<PageCache>> = Lazy::new(|| {
     Mutex::new(PageCache {
         pages: BTreeMap::new(),
         clock: 0,
+        hits: 0,
+        misses: 0,
+        evictions: 0,
+        invalidations: 0,
     })
 });
 
@@ -76,6 +84,7 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
                     .ok_or(AlienError::EIO)?
                     .start_phy_addr()
                     .as_usize();
+                cache.hits += 1;
                 return Ok(pa);
             }
             Some(page) if page.state == PageState::Failed => return Err(AlienError::EIO),
@@ -89,6 +98,7 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
             }
             None => {
                 evict_one(&mut cache);
+                cache.misses += 1;
                 cache.pages.insert(
                     (key, page_idx),
                     CachedPage {
@@ -151,17 +161,47 @@ pub fn invalidate(key: PageKey, offset: u64, len: usize) {
     let start = offset / page_size;
     let end = (offset + len as u64 + page_size - 1) / page_size;
     let mut cache = PAGE_CACHE.lock();
+    let before = cache.pages.len();
     cache
         .pages
         .retain(|(k, idx), page| !(*k == key && *idx >= start && *idx < end && page.map_refs == 0));
+    cache.invalidations += (before - cache.pages.len()) as u64;
 }
 
 /// Drop every unmapped page of `key`.
 pub fn invalidate_all(key: PageKey) {
     let mut cache = PAGE_CACHE.lock();
+    let before = cache.pages.len();
     cache
         .pages
         .retain(|(k, _), page| !(*k == key && page.map_refs == 0));
+    cache.invalidations += (before - cache.pages.len()) as u64;
+}
+
+/// Snapshot of the cache counters.
+pub fn stats() -> PageCacheStats {
+    let cache = PAGE_CACHE.lock();
+    let pages = cache.pages.len() as u64;
+    let mapped = cache
+        .pages
+        .values()
+        .filter(|page| page.map_refs > 0)
+        .count() as u64;
+    let loading = cache
+        .pages
+        .values()
+        .filter(|page| page.state == PageState::Loading)
+        .count() as u64;
+    PageCacheStats {
+        pages,
+        mapped,
+        loading,
+        hits: cache.hits,
+        misses: cache.misses,
+        evictions: cache.evictions,
+        invalidations: cache.invalidations,
+        resident_bytes: pages.saturating_mul(FRAME_SIZE as u64),
+    }
 }
 
 fn load_page(page_idx: u64, file: &dyn File) -> AlienResult<FrameTracker> {
@@ -196,5 +236,6 @@ fn evict_one(cache: &mut PageCache) {
         .map(|(key, _)| *key);
     if let Some(key) = victim {
         cache.pages.remove(&key);
+        cache.evictions += 1;
     }
 }

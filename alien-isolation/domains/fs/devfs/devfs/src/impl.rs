@@ -123,6 +123,10 @@ impl FsDomain for DevFsDomainImpl {
         self.generic_fs.read_uncached(inode, offset, buf)
     }
 
+    fn page_cacheable(&self, inode: InodeID) -> AlienResult<bool> {
+        self.generic_fs.page_cacheable(inode)
+    }
+
     fn write_at(&self, inode: InodeID, offset: u64, buf: &DVec<u8>) -> AlienResult<usize> {
         self.generic_fs.write_at(inode, offset, buf)
     }

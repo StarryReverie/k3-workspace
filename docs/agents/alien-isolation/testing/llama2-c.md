@@ -92,12 +92,40 @@ VFS get_page 缺页
 默认实现按 512 B 循环；virtio 和 NVMe 覆盖为一次多扇区请求，SD 卡保留
 逐块循环。`cache_blk` 填充一个 4 KiB 页时只调用一次上层接口。
 
-### 3.5 匿名页清零
+### 3.5 页缓存统计
+
+VFS 页缓存维护以下计数器：
+
+- `pages`：缓存中的页数，包括正在加载的页；
+- `mapped`：仍有 `get_page` 引用的页数；
+- `loading`：正在填充的页数；
+- `hits` / `misses`：`get_page` 命中和未命中；
+- `evictions`：LRU 淘汰的页数；
+- `invalidations`：写或 `truncate` 失效的页数；
+- `resident_kib`：当前页数对应的常驻内存。
+
+通过 `/proc/pagecache` 以固定宽度文本导出：
+
+```text
+pages                                   1370
+mapped                                     0
+loading                                    0
+resident_kib                            5480
+hits                                    4104
+misses                                  1370
+evictions                                  0
+invalidations                              0
+```
+
+`procfs` 的文件是动态内容，因此 `VfsFile::page_cacheable` 返回 `false`，
+不会被 VFS 页缓存缓存；否则第二次读取会看到旧计数。
+
+### 3.6 匿名页清零
 
 `MAP_ANONYMOUS` 的页框来自空闲页分配器，可能残留上一个所有者的数据。
 `do_mmap` 现在在映射前清零，满足匿名映射的零填充语义。
 
-### 3.6 C 程序构建
+### 3.7 C 程序构建
 
 新增 `user/capps/`：
 
@@ -115,24 +143,26 @@ VFS get_page 缺页
 - 文件 `mmap(MAP_PRIVATE, PROT_READ)` 按需取页，权重读取正确；
 - 文件页二次映射命中页缓存（`mmap=aa`），`munmap` 正常释放；
 - `read()` 与 mmap 走同一份 VFS 页缓存；
+- `/proc/pagecache` 能读到命中、未命中、淘汰和常驻页数；
+- 同一文件第二次 `read()` 命中页缓存；
 - 写入后重新读取的 `fat-write` 场景通过；
 - llama2.c 260K 模型生成连贯文本并正常退出。
 
 ## 5. 限制
 
 - 文件映射只支持只读 `MAP_PRIVATE`；`MAP_SHARED`、写入、COW 未实现。
-- 页缓存只实现了 `get_page/put_page`，还没有命中、未命中、淘汰统计。
 - 页缓存没有 generation；写路径只失效未映射页，已映射页在只读阶段不会
   观察到写入。
 - 指令缺页仍按未处理异常 panic；只读数据映射不受影响。
 - 没有反向映射，缓存淘汰无法取消用户映射。
 - `vfs2` 只继承默认实现，页缓存接口返回 `ENOSYS`。
+- 统计是全局快照，还没有按文件或按进程拆分。
 - QEMU 的 `tok/s` 不可作为性能数据，需在板端重新测量。
 
 ## 6. 下一步
 
-1. 补页缓存统计（命中、未命中、淘汰、映射页数）。
-2. 实现 `madvise(WILLNEED/DONTNEED)`，把 VFS 页缓存作为预取落点。
+1. 实现 `madvise(WILLNEED/DONTNEED)`，把 VFS 页缓存作为预取落点。
+2. 增加预取统计：预取页数、预取命中、在途页数。
 3. 为写路径补 generation 和已映射页失效，再考虑脏页与写回。
 4. 在 K3 板端跑同一二进制，测量真实加载时间与吞吐。
 5. 用 stories15M 验证更大的映射与更明显的缺页开销。

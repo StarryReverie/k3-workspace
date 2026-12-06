@@ -46,6 +46,11 @@ impl<T: DynFsKernelProvider + 'static, R: VfsRawMutex + 'static> VfsFile for Dyn
     fn read_at(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
         self.real_inode()?.read_at(offset, buf)
     }
+    fn page_cacheable(&self) -> bool {
+        self.real_inode()
+            .map(|inode| inode.page_cacheable())
+            .unwrap_or(false)
+    }
     fn write_at(&self, offset: u64, buf: &DVec<u8>) -> VfsResult<usize> {
         self.real_inode()?.write_at(offset, buf)
     }

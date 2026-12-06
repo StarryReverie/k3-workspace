@@ -45,6 +45,9 @@ impl SystemSupportFS {
 }
 
 impl VfsFile for SystemSupportFS {
+    fn page_cacheable(&self) -> bool {
+        false
+    }
     fn read_at(&self, offset: u64, mut buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
         let info = self.serialize();
         let min_len = min(buf.len(), info.as_bytes().len() - offset as usize);

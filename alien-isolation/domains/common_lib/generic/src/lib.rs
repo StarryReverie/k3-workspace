@@ -342,6 +342,11 @@ impl FsDomain for GenericFsDomain {
         Ok((buf, r))
     }
 
+    fn page_cacheable(&self, inode: InodeID) -> AlienResult<bool> {
+        let inode = self.dentry_map.lock().index(&inode).inode()?;
+        Ok(inode.page_cacheable())
+    }
+
     fn write_at(&self, inode: InodeID, offset: u64, buf: &DVec<u8>) -> AlienResult<usize> {
         let inode = self.dentry_map.lock().index(&inode).inode()?;
         let w = inode.write_at(offset, buf)?;

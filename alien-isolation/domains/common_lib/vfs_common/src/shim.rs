@@ -213,6 +213,8 @@ impl VfsDentry for RootShimDentry {
             inode_id,
             self.fs_domain_ident.clone(),
         );
+        let dentry: Arc<dyn VfsDentry> = this.clone();
+        self.children.lock().insert(path.to_string(), dentry);
         Some(this)
     }
 
@@ -333,6 +335,9 @@ impl VfsFile for FsShimInode {
     fn read_uncached(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
         let (shared_buf, len) = self.fs_domain.read_uncached(self.ino, offset, buf)?;
         Ok((shared_buf, len))
+    }
+    fn page_cacheable(&self) -> bool {
+        self.fs_domain.page_cacheable(self.ino).unwrap_or(false)
     }
     fn write_at(&self, offset: u64, buf: &DVec<u8>) -> VfsResult<usize> {
         let len = self.fs_domain.write_at(self.ino, offset, buf)?;

@@ -18,6 +18,9 @@ use vfscore::{
 pub struct InterruptRecord;
 
 impl VfsFile for InterruptRecord {
+    fn page_cacheable(&self) -> bool {
+        false
+    }
     fn read_at(&self, offset: u64, mut buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
         let info = interrupts_info();
         let min_len = min(buf.len(), info.as_bytes().len() - offset as usize);

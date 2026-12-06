@@ -14,6 +14,9 @@ use vfscore::{
 pub struct MemInfo;
 
 impl VfsFile for MemInfo {
+    fn page_cacheable(&self) -> bool {
+        false
+    }
     fn read_at(&self, offset: u64, mut buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
         let min_len = min(buf.len(), MEMINFO.as_bytes().len() - offset as usize);
         buf.as_mut_slice()[..min_len].copy_from_slice(&MEMINFO.as_bytes()[..min_len]);
