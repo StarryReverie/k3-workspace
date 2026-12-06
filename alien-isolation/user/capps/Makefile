@@ -11,7 +11,7 @@ CFLAGS ?= -static -O2 -Wall -Wextra -fno-strict-aliasing
 LDLIBS ?= -lm
 OUT ?= build
 
-APPS := hello llama2 madvise pagecache prefetch
+APPS := hello llama2 madvise mmap-oob pagecache prefetch
 
 all: $(addprefix $(OUT)/,$(APPS))
 

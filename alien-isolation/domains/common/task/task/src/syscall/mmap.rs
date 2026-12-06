@@ -350,7 +350,15 @@ pub fn do_load_page_fault(addr: usize) -> AlienResult<()> {
         return Ok(());
     }
 
-    let page_idx = (region.offset as u64 + (page - region.start) as u64) / FRAME_SIZE as u64;
+    let file_offset = region.offset as u64 + (page - region.start) as u64;
+    // A page that starts at or after EOF is not backed by the file. Linux
+    // raises SIGBUS for this access; signals are not implemented here yet, so
+    // return EFAULT and let the trap handler terminate the task instead of
+    // silently installing a zero page.
+    if file_offset >= file.get_attr()?.st_size {
+        return Err(AlienError::EFAULT);
+    }
+    let page_idx = file_offset / FRAME_SIZE as u64;
     let info = file.get_page(page_idx)?;
     // The VFS page cache owns the frame; this object only holds a mapping
     // reference and releases it when the VmArea is dropped.

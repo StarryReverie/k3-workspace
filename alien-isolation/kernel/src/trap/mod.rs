@@ -171,9 +171,23 @@ impl TrapHandler for Trap {
             }
             Trap::Exception(Exception::StorePageFault)
             | Trap::Exception(Exception::LoadPageFault) => {
-                task_domain!()
-                    .do_load_page_fault(stval)
-                    .expect("do_load_page_fault failed");
+                if let Err(err) = task_domain!().do_load_page_fault(stval) {
+                    // Signals are not implemented, so an access that cannot
+                    // be resolved (for example a file mapping past EOF) ends
+                    // the task instead of panicking the whole kernel. Use the
+                    // conventional 128+SIGSEGV status.
+                    log::error!(
+                        "unresolvable page fault at {:#x}: {:?}; terminating task",
+                        stval,
+                        err
+                    );
+                    if let Err(exit_err) = task_domain!().do_exit(128 + 11) {
+                        panic!(
+                            "do_load_page_fault failed: {:?}, task exit failed: {:?}",
+                            err, exit_err
+                        );
+                    }
+                }
                 debug!(
                     "<do_user_handle> {:?}, stval:{:#x?} sepc:{:#x?}",
                     self, stval, sepc

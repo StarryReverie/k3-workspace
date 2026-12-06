@@ -37,7 +37,7 @@ impl ShimFile {
         self.id
     }
 
-    fn get_attr(&self) -> AlienResult<DBox<VfsFileStat>> {
+    pub(crate) fn get_attr(&self) -> AlienResult<DBox<VfsFileStat>> {
         let attr = DBox::<VfsFileStat>::new_uninit();
         let res = VFS_DOMAIN.get().unwrap().vfs_getattr(self.id, attr);
         res

@@ -101,6 +101,14 @@ SCENARIOS = {
         marker="M8B_GEN_OK",
         commands=(("/tests/pagecache", r"(?m)^C_PAGECACHE_DONE rc=0\s*$"),),
     ),
+    # Touching a mapped page that starts beyond EOF must not install a zero
+    # page. The task is terminated with 128+SIGSEGV until signals exist.
+    "mmap-oob": Scenario(
+        "mmap-oob",
+        2,
+        marker="M8C_OOB_OK",
+        commands=(("/tests/mmap-oob; echo OOB_RC:$?", r"(?m)^OOB_RC:139\s*$"),),
+    ),
     # File-backed DONTNEED unmaps pages and invalidates the page cache;
     # anonymous DONTNEED must fail until the zero-fill refault path exists.
     "madvise-dontneed": Scenario(
@@ -168,6 +176,7 @@ ALIASES = {
         "smp-8",
         "pagecache",
         "pagecache-gen",
+        "mmap-oob",
         "madvise-dontneed",
         "madvise-willneed",
         "disk-load",
