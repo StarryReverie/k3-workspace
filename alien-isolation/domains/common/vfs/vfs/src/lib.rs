@@ -7,7 +7,10 @@ extern crate alloc;
 extern crate basic;
 
 use alloc::{boxed::Box, collections::BTreeMap, sync::Arc};
-use core::sync::atomic::{AtomicBool, AtomicU64};
+use core::{
+    cmp::min,
+    sync::atomic::{AtomicBool, AtomicU64},
+};
 
 use basic::{
     config::FRAME_SIZE,
@@ -18,6 +21,7 @@ use basic::{
     },
     sync::{Mutex, RwLock},
     time::TimeNow,
+    vm::frame::FrameTracker,
     *,
 };
 use interface::{
@@ -192,11 +196,37 @@ impl VfsDomain for VfsDomainImpl {
         &self,
         inode: InodeID,
         offset: u64,
-        buf: DVec<u8>,
+        mut buf: DVec<u8>,
     ) -> AlienResult<(DVec<u8>, usize)> {
-        let file = get_file(inode).unwrap();
-        let res = file.read_at(offset, buf)?;
-        Ok(res)
+        let file = get_file(inode).ok_or(AlienError::EINVAL)?;
+        // Pipes, sockets and devices have no page cache identity and keep
+        // using their own read path.
+        let Some(key) = file.page_cache_key() else {
+            return file.read_at(offset, buf);
+        };
+        if !file.is_readable() {
+            return Err(AlienError::EPERM);
+        }
+        let size = file.get_attr()?.st_size;
+        if offset >= size {
+            return Ok((buf, 0));
+        }
+        let want = min(buf.len(), (size - offset) as usize);
+        let mut done = 0;
+        while done < want {
+            let pos = offset + done as u64;
+            let page_idx = pos / FRAME_SIZE as u64;
+            let page_off = (pos % FRAME_SIZE as u64) as usize;
+            let pa = page_cache::get_or_load(key, page_idx, file.as_ref())?;
+            let n = min(want - done, FRAME_SIZE - page_off);
+            // `pa` is the frame address as it is mapped in the kernel.
+            let frame = FrameTracker::from_phy_range(pa..pa + FRAME_SIZE);
+            let src = frame.as_slice_with::<u8>(page_off);
+            buf.as_mut_slice()[done..done + n].copy_from_slice(&src[..n]);
+            page_cache::put(key, page_idx);
+            done += n;
+        }
+        Ok((buf, done))
     }
 
     fn get_page(&self, inode: InodeID, page_idx: u64) -> AlienResult<PageInfo> {
@@ -215,9 +245,14 @@ impl VfsDomain for VfsDomainImpl {
         Ok(())
     }
     fn vfs_read(&self, inode: InodeID, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
-        let file = get_file(inode).unwrap();
-        let res = file.read(buf)?;
-        Ok(res)
+        let file = get_file(inode).ok_or(AlienError::EINVAL)?;
+        if file.page_cache_key().is_none() {
+            return file.read(buf);
+        }
+        let pos = file.seek(SeekFrom::Current(0))?;
+        let (buf, n) = self.vfs_read_at(inode, pos, buf)?;
+        file.seek(SeekFrom::Start(pos + n as u64))?;
+        Ok((buf, n))
     }
     fn vfs_write_at(
         &self,

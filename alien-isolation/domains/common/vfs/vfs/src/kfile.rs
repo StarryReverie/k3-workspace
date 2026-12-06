@@ -244,6 +244,11 @@ impl File for KernelFile {
         self.dentry.inode().unwrap()
     }
     fn page_cache_key(&self) -> Option<PageKey> {
+        // Only regular files have page-cache identity. Character devices,
+        // block devices and directories must keep using their own read path.
+        if self.dentry.inode().ok()?.inode_type() != VfsNodeType::File {
+            return None;
+        }
         let meta = self.meta.lock();
         // FNV-1a over the filesystem domain name. Combined with the inode id
         // inside that domain this identifies the file across separate opens.
