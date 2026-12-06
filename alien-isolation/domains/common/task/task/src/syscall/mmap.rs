@@ -100,11 +100,22 @@ pub fn do_mmap(
             // the mmap region is in heap
             return Err(AlienError::EINVAL);
         }
-        if let Some(_region) = mmap.get_region(start) {
-            return Err(AlienError::EINVAL);
-        }
         if start == 0 {
             start = 0x1000;
+        }
+        // Executable mappings are placed at the requested address even when
+        // MAP_FIXED is absent. Apply the same overlap rule so they cannot
+        // inherit stale PTEs from an existing mapping.
+        if mmap.overlaps(start, len) {
+            return Err(AlienError::EINVAL);
+        }
+        {
+            let space = task.address_space.lock();
+            for page in (start..start + len).step_by(FRAME_SIZE) {
+                if space.is_mapped(page) {
+                    return Err(AlienError::EINVAL);
+                }
+            }
         }
         start..start + len
     } else if flags.contains(MMapFlags::MAP_FIXED) {
