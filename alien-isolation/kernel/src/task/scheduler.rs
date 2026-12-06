@@ -1,4 +1,7 @@
-use alloc::{collections::BTreeMap, sync::Arc};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use arch::hart_id;
 use basic::sync::Mutex;
@@ -46,26 +49,73 @@ pub fn fetch_task() -> Option<Arc<Mutex<TaskMetaExt>>> {
     }
     None
 }
-pub static TASK_WAIT_QUEUE: Mutex<BTreeMap<Tid, Arc<Mutex<TaskMetaExt>>>> =
-    Mutex::new(BTreeMap::new());
+/// Tasks that called `wait_now`, plus wakes that arrived before the task had
+/// a chance to enqueue itself.
+///
+/// The queue and the pending set are guarded by the same lock so `wait_now`
+/// can atomically notice a wake that raced with it. Without this, a waker that
+/// runs between "task decided to sleep" and "task is in the wait queue" would
+/// remove nothing and the waiter would sleep forever.
+pub struct WaitQueue {
+    tasks: BTreeMap<Tid, Arc<Mutex<TaskMetaExt>>>,
+    pending: BTreeSet<Tid>,
+}
+
+impl WaitQueue {
+    pub const fn new() -> Self {
+        Self {
+            tasks: BTreeMap::new(),
+            pending: BTreeSet::new(),
+        }
+    }
+
+    pub fn insert_waiting(&mut self, tid: Tid, task: Arc<Mutex<TaskMetaExt>>) {
+        // A recycled tid must not inherit a wake meant for its previous user.
+        self.pending.remove(&tid);
+        self.tasks.insert(tid, task);
+    }
+
+    pub fn forget(&mut self, tid: Tid) {
+        self.pending.remove(&tid);
+        self.tasks.remove(&tid);
+    }
+}
+
+pub static TASK_WAIT_QUEUE: Mutex<WaitQueue> = Mutex::new(WaitQueue::new());
 pub static TASK_EXIT_QUEUE: Mutex<BTreeMap<Tid, Arc<Mutex<TaskMetaExt>>>> =
     Mutex::new(BTreeMap::new());
 
 pub fn wait_now() {
     let task = current_task().unwrap();
-    task.lock().set_status(TaskStatus::Waiting);
     let tid = task.lock().tid();
-    TASK_WAIT_QUEUE.lock().insert(tid, task);
+    {
+        let mut queue = TASK_WAIT_QUEUE.lock();
+        if queue.pending.remove(&tid) {
+            // A wake arrived while this task was still running. Do not sleep;
+            // the caller re-checks its condition.
+            return;
+        }
+        task.lock().set_status(TaskStatus::Waiting);
+        queue.tasks.insert(tid, task);
+    }
     schedule();
 }
 
 pub fn wake_up_wait_task(tid: Tid) {
-    let task = TASK_WAIT_QUEUE.lock().remove(&tid);
-    if let Some(task) = task {
-        // put the task into the global task queue
-        task.lock().set_status(TaskStatus::Ready);
-        add_task(task);
-    }
+    let task = {
+        let mut queue = TASK_WAIT_QUEUE.lock();
+        match queue.tasks.remove(&tid) {
+            Some(task) => task,
+            None => {
+                // The task has not reached `wait_now` yet. Remember the wake
+                // so the next `wait_now` returns immediately.
+                queue.pending.insert(tid);
+                return;
+            }
+        }
+    };
+    task.lock().set_status(TaskStatus::Ready);
+    add_task(task);
 }
 
 pub fn yield_now() {
@@ -85,6 +135,7 @@ pub fn exit_now() {
 }
 
 pub fn remove_task(tid: Tid) {
+    TASK_WAIT_QUEUE.lock().forget(tid);
     let task = TASK_EXIT_QUEUE.lock().remove(&tid).unwrap();
     let status = task.lock().status();
     assert_eq!(status, TaskStatus::Terminated);
