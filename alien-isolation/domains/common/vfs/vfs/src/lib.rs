@@ -222,7 +222,18 @@ impl VfsDomain for VfsDomainImpl {
             let pos = offset + done as u64;
             let page_idx = pos / FRAME_SIZE as u64;
             let page_off = (pos % FRAME_SIZE as u64) as usize;
-            let (kva, generation) = page_cache::get_or_load(key, page_idx, file.as_ref())?;
+            let (kva, generation) = match page_cache::get_or_load(key, page_idx, file.as_ref()) {
+                Ok(page) => page,
+                Err(err) => {
+                    // A short read is a successful read. If the first page
+                    // already failed there is nothing to report, otherwise
+                    // return the bytes copied so far.
+                    if done == 0 {
+                        return Err(err);
+                    }
+                    break;
+                }
+            };
             let n = min(want - done, FRAME_SIZE - page_off);
             // `kva` is the frame as seen from the kernel address space, not
             // necessarily its physical address.
