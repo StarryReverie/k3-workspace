@@ -1,8 +1,8 @@
 # 内存受限 LLM 推理的文件路径异步化与预取规划
 
 日期：2026-12-06
-状态：第 1 部分进行中；静态 musl C、只读文件 mmap、4 KiB 页缓存与
-llama2.c 260K 已在 QEMU 跑通，`madvise` 与板端待做
+状态：第 1 部分地基已完成；预取策略与异步数据路径待做。第一阶段剩余目标
+单独记录在 [`llama2-runtime-followup.md`](llama2-runtime-followup.md)
 范围：在 AlienOS `isolation` 上跑通真实 LLM 运行时，把文件数据路径改造成
 future 驱动，并在其上实现用户态可编程的页面预取策略；元数据路径、新异步
 系统调用 ABI 与可写 mmap 暂不纳入
@@ -53,6 +53,10 @@ mmap，后面都没有真实负载。
    并发度修好，收益大于复制优化。
 2. 当前没有任何“内核在后台推进 I/O”的机制；异步化必须从块层开始，而不是
    从系统调用接口开始。
+
+上表是立项时的现状。第 1 部分此后已经完成文件 mmap、VFS 页缓存、块层整页
+读、`madvise` 和 llama2.c 260K 验证；当前缺口、板端计划和 llama.cpp 移植
+顺序见 [`llama2-runtime-followup.md`](llama2-runtime-followup.md)。
 
 ## 3. 范围与边界
 
