@@ -7,10 +7,14 @@ Scenarios:
     smp-2      two harts
     smp-4      four harts
     smp-8      eight harts
+    pagecache  read /proc/pagecache through the shell
+    pagecache-gen  generations, O_APPEND, MAP_SHARED and MAP_FIXED checks
+    mmap-oob   a mapped page past EOF terminates the task
+    madvise-dontneed / madvise-willneed  file mmap advice tests
     disk-load  two harts, load the vfs2 domain from the FAT disk with dvfs
     blk-crash  two harts, block domain built with fault injection
     block-swap two harts, replace the live block domain with sshadow_blk
-    all        smp-1, smp-2, smp-4, smp-8, disk-load, blk-crash, block-swap
+    all        every scenario above
 
 Each scenario waits for the user init to exec /bin/sh, checks every secondary
 hart reported `hart N start...`, confirms the shell with a retried round trip,
@@ -92,6 +96,23 @@ SCENARIOS = {
             ),
         ),
     ),
+    # A write retires a mapped page: the mapping keeps its private copy, a
+    # later read sees the new contents. Shared mappings and MAP_FIXED over an
+    # existing mapping are rejected with EINVAL.
+    "pagecache-gen": Scenario(
+        "pagecache-gen",
+        2,
+        marker="M8B_GEN_OK",
+        commands=(("/tests/pagecache", r"(?m)^C_PAGECACHE_DONE rc=0\s*$"),),
+    ),
+    # Touching a mapped page that starts beyond EOF must not install a zero
+    # page. The task is terminated with 128+SIGSEGV until signals exist.
+    "mmap-oob": Scenario(
+        "mmap-oob",
+        2,
+        marker="M8C_OOB_OK",
+        commands=(("/tests/mmap-oob; echo OOB_RC:$?", r"(?m)^OOB_RC:139\s*$"),),
+    ),
     # File-backed DONTNEED unmaps pages and invalidates the page cache;
     # anonymous DONTNEED must fail until the zero-fill refault path exists.
     "madvise-dontneed": Scenario(
@@ -158,6 +179,8 @@ ALIASES = {
         "smp-4",
         "smp-8",
         "pagecache",
+        "pagecache-gen",
+        "mmap-oob",
         "madvise-dontneed",
         "madvise-willneed",
         "disk-load",

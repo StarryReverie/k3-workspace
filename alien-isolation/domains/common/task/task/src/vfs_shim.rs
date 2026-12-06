@@ -37,7 +37,7 @@ impl ShimFile {
         self.id
     }
 
-    fn get_attr(&self) -> AlienResult<DBox<VfsFileStat>> {
+    pub(crate) fn get_attr(&self) -> AlienResult<DBox<VfsFileStat>> {
         let attr = DBox::<VfsFileStat>::new_uninit();
         let res = VFS_DOMAIN.get().unwrap().vfs_getattr(self.id, attr);
         res
@@ -79,14 +79,21 @@ impl ShimFile {
     }
 }
 
+/// Release offset gates owned by an exiting task.
+pub(crate) fn release_offsets(tid: usize) {
+    if let Some(vfs) = VFS_DOMAIN.get() {
+        let _ = vfs.release_task_offsets(tid);
+    }
+}
+
 /// Release a VFS page cache reference.
 ///
 /// This runs from `CachedPageRef::drop`, including address-space teardown, so
 /// it must not require the file handle to still be open. The key travels with
 /// the mapping for that reason.
-pub(crate) fn put_page(key: PageKey, page_idx: u64) {
+pub(crate) fn put_page(key: PageKey, page_idx: u64, generation: u64) {
     if let Some(vfs) = VFS_DOMAIN.get() {
-        let _ = vfs.put_page(key, page_idx);
+        let _ = vfs.put_page(key, page_idx, generation);
     }
 }
 

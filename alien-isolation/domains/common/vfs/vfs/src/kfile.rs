@@ -1,4 +1,4 @@
-use alloc::{format, sync::Arc, vec::Vec};
+use alloc::{collections::VecDeque, format, sync::Arc, vec::Vec};
 use core::fmt::{Debug, Formatter};
 
 use basic::{
@@ -24,13 +24,121 @@ use vfscore::{
 
 use crate::{shim::FsShimInode, system_root_fs};
 
+#[derive(Debug, Default)]
+struct OffsetGateState {
+    /// Task currently allowed to perform offset-based I/O.
+    owner: Option<usize>,
+    waiters: VecDeque<usize>,
+}
+
+/// A sleepable turnstile that serializes offset-based operations on one open
+/// file description.
+///
+/// A `Mutex<()>` cannot be held across a file read: the VFS runs in a domain
+/// and the read eventually blocks on the filesystem or page cache. The gate
+/// keeps only a short critical section around its own state and parks the
+/// waiting tasks with `wait_now`, so the file offset is advanced exactly once
+/// by the operation that actually performed the I/O.
+#[derive(Debug, Default)]
+pub struct OffsetGate {
+    state: Mutex<OffsetGateState>,
+}
+
+pub struct OffsetGuard<'a> {
+    gate: &'a OffsetGate,
+    held: bool,
+}
+
+impl OffsetGate {
+    pub(crate) fn enter(&self) -> AlienResult<OffsetGuard<'_>> {
+        let Some(tid) = basic::current_tid()? else {
+            // Internal VFS callers may run without a task context; there is
+            // no shared file offset to protect in that case.
+            return Ok(OffsetGuard {
+                gate: self,
+                held: false,
+            });
+        };
+        let mut queued = false;
+        loop {
+            {
+                let mut state = self.state.lock();
+                if state.owner == Some(tid) {
+                    return Ok(OffsetGuard {
+                        gate: self,
+                        held: true,
+                    });
+                }
+                if state.owner.is_none() {
+                    state.owner = Some(tid);
+                    return Ok(OffsetGuard {
+                        gate: self,
+                        held: true,
+                    });
+                }
+                if !queued {
+                    state.waiters.push_back(tid);
+                    queued = true;
+                }
+            }
+            if let Err(err) = basic::wait_now() {
+                let mut state = self.state.lock();
+                if state.owner == Some(tid) {
+                    return Ok(OffsetGuard {
+                        gate: self,
+                        held: true,
+                    });
+                }
+                state.waiters.retain(|waiter| *waiter != tid);
+                return Err(err);
+            }
+        }
+    }
+
+    fn leave(&self) {
+        let mut state = self.state.lock();
+        state.owner = None;
+        while let Some(next) = state.waiters.pop_front() {
+            if basic::wake_up_wait_task(next).is_ok() {
+                state.owner = Some(next);
+                return;
+            }
+        }
+    }
+
+    /// Forget `tid` when its task exits. If it owned the gate, hand it to the
+    /// next waiter so the file does not stay locked forever.
+    pub(crate) fn release(&self, tid: usize) {
+        let mut state = self.state.lock();
+        state.waiters.retain(|waiter| *waiter != tid);
+        if state.owner != Some(tid) {
+            return;
+        }
+        state.owner = None;
+        while let Some(next) = state.waiters.pop_front() {
+            if basic::wake_up_wait_task(next).is_ok() {
+                state.owner = Some(next);
+                return;
+            }
+        }
+    }
+}
+
+impl Drop for OffsetGuard<'_> {
+    fn drop(&mut self) {
+        if self.held {
+            self.gate.leave();
+        }
+    }
+}
+
 pub struct KernelFile {
     inode_id: u64,
     meta: KMeta,
     dentry: Arc<dyn VfsDentry>,
     /// Serializes offset-based reads, writes and seeks on this open file.
-    /// `dup` shares the same `KernelFile`, so it shares this lock.
-    pos_lock: Mutex<()>,
+    /// `dup` shares the same `KernelFile`, so it shares this gate.
+    pos_gate: OffsetGate,
 }
 
 pub type KMeta = Arc<Mutex<KernelFileMeta>, CustomStorge>;
@@ -75,7 +183,7 @@ impl KernelFile {
             meta,
             dentry,
             inode_id,
-            pos_lock: Mutex::new(()),
+            pos_gate: OffsetGate::default(),
         }
     }
 
@@ -84,7 +192,7 @@ impl KernelFile {
             meta,
             dentry,
             inode_id,
-            pos_lock: Mutex::new(()),
+            pos_gate: OffsetGate::default(),
         }
     }
 }
@@ -117,10 +225,12 @@ pub trait File: DowncastSync + Debug {
     fn get_open_flag(&self) -> OpenFlags {
         OpenFlags::O_RDONLY
     }
-    /// Lock that serializes offset-based operations on this open file.
-    fn position_lock(&self) -> Option<&Mutex<()>> {
+    /// Gate that serializes offset-based operations on this open file.
+    fn offset_gate(&self) -> Option<&OffsetGate> {
         None
     }
+    /// Release an offset gate owned by a task that is exiting.
+    fn release_offset_owner(&self, _tid: usize) {}
     /// Current file offset, for files that manage an offset.
     fn get_pos(&self) -> Option<u64> {
         None
@@ -151,21 +261,49 @@ pub trait File: DowncastSync + Debug {
 
 impl_downcast!(sync  File);
 
+// FNV-1a over the filesystem domain name. Combined with the inode id inside
+// that domain this identifies the file across separate opens.
+fn page_key_from_parts(fs_domain_ident: &[u8], inode: InodeID) -> PageKey {
+    let mut fs = 0xcbf2_9ce4_8422_2325u64;
+    for byte in fs_domain_ident {
+        fs ^= *byte as u64;
+        fs = fs.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    PageKey { fs, inode }
+}
+
+/// Page-cache identity of a dentry that is not necessarily open.
+///
+/// `unlink` and `rename` use this to drop cached pages for a file that is about
+/// to disappear. Non-regular files have no page cache identity.
+pub fn page_cache_key_for_dentry(dentry: &Arc<dyn VfsDentry>) -> Option<PageKey> {
+    let inode = dentry.inode().ok()?;
+    if !inode.page_cacheable() || inode.inode_type() != VfsNodeType::File {
+        return None;
+    }
+    let shim = inode.downcast_arc::<FsShimInode>().ok()?;
+    Some(page_key_from_parts(
+        shim.fs_domain_ident().as_slice(),
+        shim.inode_id(),
+    ))
+}
+
 impl File for KernelFile {
     fn read(&self, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
-        // The syscall path uses `vfs_read`, which reserves the offset without
-        // holding a spin lock across I/O. This method remains for special
-        // files and other direct callers; do not hold `pos_lock` across the
-        // read.
+        // The syscall path uses `vfs_read`, which takes the same gate. This
+        // method is used by special files and direct callers, so it needs the
+        // gate as well; holding it across the read is safe because it sleeps.
+        let _guard = self.pos_gate.enter()?;
         let pos = self.meta.lock().pos;
         let (buf, read) = self.read_at(pos, buf)?;
-        self.meta.lock().pos += read as u64;
+        self.meta.lock().pos = pos + read as u64;
         Ok((buf, read))
     }
     fn write(&self, buf: &DVec<u8>) -> AlienResult<usize> {
+        let _guard = self.pos_gate.enter()?;
         let pos = self.meta.lock().pos;
         let write = self.write_at(pos, buf)?;
-        self.meta.lock().pos += write as u64;
+        self.meta.lock().pos = pos + write as u64;
         Ok(write)
     }
     fn read_at(&self, offset: u64, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
@@ -229,16 +367,18 @@ impl File for KernelFile {
 
     /// check for special file
     fn seek(&self, pos: SeekFrom) -> AlienResult<u64> {
-        let _guard = self.pos_lock.lock();
-        let spos = &mut self.meta.lock().pos;
+        let _guard = self.pos_gate.enter()?;
+        // Query the size before taking the meta lock: it goes through the
+        // filesystem domain and may sleep.
         let size = self.get_attr()?.st_size;
+        let mut meta = self.meta.lock();
         let new_offset = match pos {
             SeekFrom::Start(pos) => Some(pos),
-            SeekFrom::Current(off) => spos.checked_add_signed(off),
+            SeekFrom::Current(off) => meta.pos.checked_add_signed(off),
             SeekFrom::End(off) => size.checked_add_signed(off),
         }
         .ok_or(VfsError::Invalid)?;
-        *spos = new_offset;
+        meta.pos = new_offset;
         Ok(new_offset)
     }
 
@@ -259,8 +399,11 @@ impl File for KernelFile {
     fn get_open_flag(&self) -> OpenFlags {
         self.meta.lock().open_flag
     }
-    fn position_lock(&self) -> Option<&Mutex<()>> {
-        Some(&self.pos_lock)
+    fn offset_gate(&self) -> Option<&OffsetGate> {
+        Some(&self.pos_gate)
+    }
+    fn release_offset_owner(&self, tid: usize) {
+        self.pos_gate.release(tid);
     }
     fn get_pos(&self) -> Option<u64> {
         Some(self.meta.lock().pos)
@@ -284,17 +427,10 @@ impl File for KernelFile {
             return None;
         }
         let meta = self.meta.lock();
-        // FNV-1a over the filesystem domain name. Combined with the inode id
-        // inside that domain this identifies the file across separate opens.
-        let mut fs = 0xcbf2_9ce4_8422_2325u64;
-        for byte in meta.fs_domain_ident.iter() {
-            fs ^= *byte as u64;
-            fs = fs.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        Some(PageKey {
-            fs,
-            inode: meta.real_inode_id,
-        })
+        Some(page_key_from_parts(
+            meta.fs_domain_ident.as_slice(),
+            meta.real_inode_id,
+        ))
     }
     fn readdir(&self, buf: &mut [u8]) -> AlienResult<usize> {
         let inode = self.inode();

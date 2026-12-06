@@ -70,7 +70,7 @@ pub fn add_one_task(mut task_meta: TaskMeta, is_kthread: bool) -> AlienResult<us
     task_meta_ext.set_status(TaskStatus::Waiting);
     let tid = task_meta_ext.tid();
     let task = Arc::new(Mutex::new(task_meta_ext));
-    TASK_WAIT_QUEUE.lock().insert(tid, task);
+    TASK_WAIT_QUEUE.lock().insert_waiting(tid, task);
 
     Ok(kstack_top.as_usize())
 }

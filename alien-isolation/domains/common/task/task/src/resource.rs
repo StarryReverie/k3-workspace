@@ -362,6 +362,14 @@ impl MMapInfo {
             .find(|region| region.start <= addr && addr < region.start + region.len)
     }
 
+    /// Whether `[start, start + len)` intersects any tracked mapping.
+    pub fn overlaps(&self, start: usize, len: usize) -> bool {
+        let end = start.saturating_add(len);
+        self.regions
+            .iter()
+            .any(|region| region.start < end && start < region.start.saturating_add(region.len))
+    }
+
     pub fn remove_region(&mut self, addr: usize) {
         let mut index = 0;
         for region in self.regions.iter() {

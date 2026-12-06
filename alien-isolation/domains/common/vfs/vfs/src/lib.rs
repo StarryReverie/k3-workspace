@@ -42,7 +42,7 @@ use vfscore::{
 
 use crate::{
     epoll::EpollFile,
-    kfile::{File, KernelFile},
+    kfile::{page_cache_key_for_dentry, File, KernelFile, OffsetGate},
     socket::SocketFile,
     tree::system_root_fs,
 };
@@ -64,6 +64,11 @@ mod tree;
 
 static NET_STACK_DOMAIN: Once<Arc<dyn NetDomain>> = Once::new();
 static VFS_MAP: RwLock<BTreeMap<InodeID, Arc<dyn File>>> = RwLock::new(BTreeMap::new());
+
+/// Serializes `O_APPEND` writes across independent open file descriptions.
+/// The per-file `OffsetGate` only orders operations on one description; two
+/// `open(..., O_APPEND)` handles need a shared gate to pick the same EOF.
+static APPEND_GATE: Lazy<OffsetGate> = Lazy::new(OffsetGate::default);
 
 static INODE_ID: Lazy<Arc<AtomicU64, CustomStorge>> =
     Lazy::new(|| storage::get_or_insert("inode_id", || AtomicU64::new(4)));
@@ -217,13 +222,25 @@ impl VfsDomain for VfsDomainImpl {
             let pos = offset + done as u64;
             let page_idx = pos / FRAME_SIZE as u64;
             let page_off = (pos % FRAME_SIZE as u64) as usize;
-            let pa = page_cache::get_or_load(key, page_idx, file.as_ref())?;
+            let (kva, generation) = match page_cache::get_or_load(key, page_idx, file.as_ref()) {
+                Ok(page) => page,
+                Err(err) => {
+                    // A short read is a successful read. If the first page
+                    // already failed there is nothing to report, otherwise
+                    // return the bytes copied so far.
+                    if done == 0 {
+                        return Err(err);
+                    }
+                    break;
+                }
+            };
             let n = min(want - done, FRAME_SIZE - page_off);
-            // `pa` is the frame address as it is mapped in the kernel.
-            let frame = FrameTracker::from_phy_range(pa..pa + FRAME_SIZE);
+            // `kva` is the frame as seen from the kernel address space, not
+            // necessarily its physical address.
+            let frame = FrameTracker::from_phy_range(kva..kva + FRAME_SIZE);
             let src = frame.as_slice_with::<u8>(page_off);
             buf.as_mut_slice()[done..done + n].copy_from_slice(&src[..n]);
-            page_cache::put(key, page_idx);
+            page_cache::put(key, page_idx, generation);
             done += n;
         }
         Ok((buf, done))
@@ -232,16 +249,44 @@ impl VfsDomain for VfsDomainImpl {
     fn get_page(&self, inode: InodeID, page_idx: u64) -> AlienResult<PageInfo> {
         let file = get_file(inode).ok_or(AlienError::EINVAL)?;
         let key = file.page_cache_key().ok_or(AlienError::EINVAL)?;
-        let pa = page_cache::get_or_load(key, page_idx, file.as_ref())?;
+        let (kva, generation) = page_cache::get_or_load(key, page_idx, file.as_ref())?;
+        let pa = match basic::vaddr_to_paddr_in_kernel(kva) {
+            Ok(pa) => pa,
+            Err(_) => {
+                // Keep the cache accounting correct even if the kernel cannot
+                // translate the frame for some reason.
+                page_cache::put(key, page_idx, generation);
+                return Err(AlienError::EIO);
+            }
+        };
         Ok(PageInfo {
             pa,
+            kva,
             len: FRAME_SIZE,
             key,
+            generation,
         })
     }
 
-    fn put_page(&self, key: PageKey, page_idx: u64) -> AlienResult<()> {
-        page_cache::put(key, page_idx);
+    fn put_page(&self, key: PageKey, page_idx: u64, generation: u64) -> AlienResult<()> {
+        page_cache::put(key, page_idx, generation);
+        Ok(())
+    }
+
+    fn prepare_replace(&self) -> AlienResult<()> {
+        page_cache::prepare_replace()
+    }
+
+    fn cancel_replace(&self) -> AlienResult<()> {
+        page_cache::cancel_replace();
+        Ok(())
+    }
+
+    fn release_task_offsets(&self, tid: usize) -> AlienResult<()> {
+        let files: alloc::vec::Vec<_> = VFS_MAP.read().values().cloned().collect();
+        for file in files {
+            file.release_offset_owner(tid);
+        }
         Ok(())
     }
 
@@ -265,47 +310,23 @@ impl VfsDomain for VfsDomainImpl {
     fn vfs_read(&self, inode: InodeID, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
         let file = get_file(inode).ok_or(AlienError::EINVAL)?;
         if file.page_cache_key().is_none() {
+            // `KernelFile::read` takes the same offset gate itself; special
+            // files that do not manage an offset keep their own semantics.
             return file.read(buf);
         }
-        let Some(lock) = file.position_lock() else {
+        let Some(gate) = file.offset_gate() else {
             return file.read(buf);
         };
-        // Reserve the byte range under the position lock, then do the I/O
-        // without holding a spin lock. Concurrent readers on a shared fd get
-        // disjoint ranges instead of reusing the same offset.
-        let (pos, want) = {
-            let _guard = lock.lock();
-            let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
-            let size = file.get_attr()?.st_size;
-            if pos >= size {
-                return Ok((buf, 0));
-            }
-            let want = min(buf.len(), (size - pos) as usize);
-            if !file.set_pos(pos + want as u64) {
-                return Err(AlienError::EINVAL);
-            }
-            (pos, want)
-        };
-
-        let res = self.vfs_read_at(inode, pos, buf);
-        match res {
-            Ok((buf, n)) => {
-                if n < want {
-                    let _guard = lock.lock();
-                    if let Some(current) = file.get_pos() {
-                        file.set_pos(current.saturating_sub((want - n) as u64));
-                    }
-                }
-                Ok((buf, n))
-            }
-            Err(err) => {
-                let _guard = lock.lock();
-                if let Some(current) = file.get_pos() {
-                    file.set_pos(current.saturating_sub(want as u64));
-                }
-                Err(err)
-            }
+        // Hold the per-open-file turnstile across the I/O so the offset is
+        // advanced exactly once, by the number of bytes actually read. The
+        // gate sleeps, so it must not be a spin lock.
+        let _guard = gate.enter()?;
+        let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
+        let (buf, n) = self.vfs_read_at(inode, pos, buf)?;
+        if n > 0 && !file.set_pos(pos + n as u64) {
+            return Err(AlienError::EINVAL);
         }
+        Ok((buf, n))
     }
     fn vfs_write_at(
         &self,
@@ -322,9 +343,10 @@ impl VfsDomain for VfsDomainImpl {
 
     fn vfs_write(&self, inode: InodeID, buf: &DVec<u8>, w_len: usize) -> AlienResult<usize> {
         let file = get_file(inode).unwrap();
-        if file.page_cache_key().is_none() {
+        let Some(gate) = file.offset_gate() else {
+            // Pipes, sockets and devices keep their own write semantics.
             return file.write(buf);
-        }
+        };
         let owned;
         let buf = if buf.len() != w_len {
             println_color!(31, "vfs_write: buf.len() != w_len");
@@ -333,37 +355,29 @@ impl VfsDomain for VfsDomainImpl {
         } else {
             buf
         };
-        let Some(lock) = file.position_lock() else {
-            return file.write(buf);
+        // `O_APPEND` must place the data at the current end of file, not at
+        // the offset captured when this description was opened or last used.
+        // Two independent O_APPEND handles share the global gate so they see
+        // one another's extensions.
+        let _append_guard = if file.is_append() {
+            Some(APPEND_GATE.enter()?)
+        } else {
+            None
         };
-        let (pos, reserved) = {
-            let _guard = lock.lock();
-            let pos = file.get_pos().ok_or(AlienError::EINVAL)?;
-            if !file.set_pos(pos + buf.len() as u64) {
+        let _guard = gate.enter()?;
+        let pos = if file.is_append() {
+            file.get_attr()?.st_size
+        } else {
+            file.get_pos().ok_or(AlienError::EINVAL)?
+        };
+        let n = file.write_at(pos, buf)?;
+        if n > 0 {
+            invalidate_file_pages(&file, pos, n);
+            if !file.set_pos(pos + n as u64) {
                 return Err(AlienError::EINVAL);
             }
-            (pos, buf.len())
-        };
-
-        match file.write_at(pos, buf) {
-            Ok(n) => {
-                if n < reserved {
-                    let _guard = lock.lock();
-                    if let Some(current) = file.get_pos() {
-                        file.set_pos(current.saturating_sub((reserved - n) as u64));
-                    }
-                }
-                invalidate_file_pages(&file, pos, n);
-                Ok(n)
-            }
-            Err(err) => {
-                let _guard = lock.lock();
-                if let Some(current) = file.get_pos() {
-                    file.set_pos(current.saturating_sub(reserved as u64));
-                }
-                Err(err)
-            }
         }
+        Ok(n)
     }
     fn vfs_flush(&self, inode: InodeID) -> AlienResult<()> {
         let file = get_file(inode).unwrap();
@@ -451,7 +465,21 @@ impl VfsDomain for VfsDomainImpl {
         let old_path = VfsPath::new(system_root_fs(), old_dentry).join(old_path)?;
         let new_path = VfsPath::new(system_root_fs(), new_dentry).join(new_path)?;
         let context = syscontext_for_vfs(fs_info);
-        old_path.rename_to(context, new_path, VfsRenameFlag::from_bits_truncate(flag))?;
+        let rename_flag = VfsRenameFlag::from_bits_truncate(flag);
+        // A plain rename replaces an existing target. Exchange keeps both
+        // inodes alive, so only the replace case needs to drop old pages.
+        let replaced_key = if rename_flag.contains(VfsRenameFlag::RENAME_EXCHANGE) {
+            None
+        } else {
+            new_path
+                .exists()
+                .ok()
+                .and_then(|dentry| page_cache_key_for_dentry(&dentry))
+        };
+        old_path.rename_to(context, new_path, rename_flag)?;
+        if let Some(key) = replaced_key {
+            page_cache::invalidate_all(key);
+        }
         Ok(())
     }
 
@@ -467,10 +495,22 @@ impl VfsDomain for VfsDomainImpl {
         let path = core::str::from_utf8(&path.as_slice()[..path_len]).unwrap();
         let path = VfsPath::new(system_root_fs(), dentry).join(path)?;
         let flag = UnlinkatFlags::from_bits_truncate(flag as u32);
+        let removed_key = if flag.contains(UnlinkatFlags::AT_REMOVEDIR) {
+            None
+        } else {
+            path.exists()
+                .ok()
+                .and_then(|dentry| page_cache_key_for_dentry(&dentry))
+        };
         if flag.contains(UnlinkatFlags::AT_REMOVEDIR) {
             path.rmdir()?;
         } else {
             path.unlink()?;
+            // A new file can reuse the inode id after this unlink. Drop the
+            // old pages so the next open cannot see the previous contents.
+            if let Some(key) = removed_key {
+                page_cache::invalidate_all(key);
+            }
         }
         Ok(())
     }

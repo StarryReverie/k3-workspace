@@ -57,7 +57,7 @@ pub fn do_mmap(
     offset: usize,
 ) -> AlienResult<isize> {
     let prot = ProtFlags::from_bits_truncate(prot as _);
-    let _ty = MMapType::try_from((flags & MMAP_TYPE_MASK) as u8).map_err(|_| AlienError::EINVAL)?;
+    let ty = MMapType::try_from((flags & MMAP_TYPE_MASK) as u8).map_err(|_| AlienError::EINVAL)?;
     let flags = MMapFlags::from_bits_truncate(flags);
 
     if start == 0 && flags.contains(MMapFlags::MAP_FIXED) {
@@ -87,6 +87,12 @@ pub fn do_mmap(
     if is_file && prot.contains(ProtFlags::PROT_WRITE) {
         return Err(AlienError::EINVAL);
     }
+    // A shared file mapping must observe writes through other file handles.
+    // The page cache can retire a mapped frame, but the old mapping would keep
+    // the stale copy, so only private mappings are supported.
+    if is_file && ty == MMapType::Shared {
+        return Err(AlienError::EINVAL);
+    }
     let mut mmap = task.mmap.lock();
 
     let v_range = if prot.contains(ProtFlags::PROT_EXEC) {
@@ -94,11 +100,22 @@ pub fn do_mmap(
             // the mmap region is in heap
             return Err(AlienError::EINVAL);
         }
-        if let Some(_region) = mmap.get_region(start) {
-            return Err(AlienError::EINVAL);
-        }
         if start == 0 {
             start = 0x1000;
+        }
+        // Executable mappings are placed at the requested address even when
+        // MAP_FIXED is absent. Apply the same overlap rule so they cannot
+        // inherit stale PTEs from an existing mapping.
+        if mmap.overlaps(start, len) {
+            return Err(AlienError::EINVAL);
+        }
+        {
+            let space = task.address_space.lock();
+            for page in (start..start + len).step_by(FRAME_SIZE) {
+                if space.is_mapped(page) {
+                    return Err(AlienError::EINVAL);
+                }
+            }
         }
         start..start + len
     } else if flags.contains(MMapFlags::MAP_FIXED) {
@@ -106,44 +123,26 @@ pub fn do_mmap(
             error!("mmap fixed address conflict with heap");
             return Err(AlienError::EINVAL);
         }
-        // check if the region is already mapped
-        if let Some(region) = mmap.get_region(start).cloned() {
-            // split the region
-            let (left, mut right) = region.split(start);
-            // delete the old region
-            mmap.remove_region(region.start);
-            // add the left region
-            mmap.add_region(left);
-            if start + len < right.start + right.map_len {
-                // slice the right region
-                trace!(
-                    "again slice the right region:{:#x?}, len:{:#x}",
-                    right.start,
-                    right.len
-                );
-                let (mut left, right) = right.split(start + len);
-                // add the right region
-                mmap.add_region(right);
-                // update prot and flags
-                left.set_prot(prot);
-                left.set_flags(flags);
-                left.offset = offset;
-                left.fd = fd;
-                mmap.add_region(left);
-            } else {
-                trace!(
-                    "directly add the right region:{:#x?}, len:{:#x}",
-                    right.start,
-                    right.len
-                );
-                // update prot and flags
-                right.set_prot(prot);
-                right.set_flags(flags);
-                right.offset = offset;
-                right.fd = fd;
-                mmap.add_region(right);
+        // Replacing an existing mapping would need to unmap the old PTEs and
+        // release their page cache references. The address space has no
+        // partial-area split, so reject the overlap instead of leaving stale
+        // pages visible through the new mapping.
+        if mmap.overlaps(start, len) {
+            error!(
+                "mmap fixed [{:#x}-{:#x}) overlaps an existing mapping",
+                start,
+                start + len
+            );
+            return Err(AlienError::EINVAL);
+        }
+        {
+            let space = task.address_space.lock();
+            for page in (start..start + len).step_by(FRAME_SIZE) {
+                if space.is_mapped(page) {
+                    error!("mmap fixed page {:#x} is already mapped", page);
+                    return Err(AlienError::EINVAL);
+                }
             }
-            return Ok(start as isize);
         }
         start..start + len
     } else {
@@ -362,11 +361,19 @@ pub fn do_load_page_fault(addr: usize) -> AlienResult<()> {
         return Ok(());
     }
 
-    let page_idx = (region.offset as u64 + (page - region.start) as u64) / FRAME_SIZE as u64;
+    let file_offset = region.offset as u64 + (page - region.start) as u64;
+    // A page that starts at or after EOF is not backed by the file. Linux
+    // raises SIGBUS for this access; signals are not implemented here yet, so
+    // return EFAULT and let the trap handler terminate the task instead of
+    // silently installing a zero page.
+    if file_offset >= file.get_attr()?.st_size {
+        return Err(AlienError::EFAULT);
+    }
+    let page_idx = file_offset / FRAME_SIZE as u64;
     let info = file.get_page(page_idx)?;
     // The VFS page cache owns the frame; this object only holds a mapping
     // reference and releases it when the VmArea is dropped.
-    let frame = CachedPageRef::new(info.pa, info.key, page_idx);
+    let frame = CachedPageRef::new(info.pa, info.kva, info.key, page_idx, info.generation);
 
     let area = VmArea::new(
         page..page + FRAME_SIZE,
@@ -387,24 +394,32 @@ pub fn do_load_page_fault(addr: usize) -> AlienResult<()> {
 /// and address-space teardown at process exit.
 #[derive(Debug)]
 struct CachedPageRef {
+    /// Borrowed frame used for direct access through its kernel VA.
     frame: FrameTracker,
+    /// Machine physical address used to build the user PTE. It is kept
+    /// separate because `FrameTracker::start_phy_addr` is its kernel pointer,
+    /// which may not be the machine address on every platform.
+    pa: usize,
     key: PageKey,
     page_idx: u64,
+    generation: u64,
 }
 
 impl CachedPageRef {
-    fn new(pa: usize, key: PageKey, page_idx: u64) -> Self {
+    fn new(pa: usize, kva: usize, key: PageKey, page_idx: u64, generation: u64) -> Self {
         Self {
-            frame: FrameTracker::from_phy_range(pa..pa + FRAME_SIZE),
+            frame: FrameTracker::from_phy_range(kva..kva + FRAME_SIZE),
+            pa,
             key,
             page_idx,
+            generation,
         }
     }
 }
 
 impl PhysPage for CachedPageRef {
     fn phys_addr(&self) -> PhysAddr {
-        self.frame.start_phy_addr()
+        PhysAddr::from(self.pa)
     }
 
     fn as_bytes(&self) -> &[u8] {
@@ -426,7 +441,7 @@ impl PhysPage for CachedPageRef {
 
 impl Drop for CachedPageRef {
     fn drop(&mut self) {
-        crate::vfs_shim::put_page(self.key, self.page_idx);
+        crate::vfs_shim::put_page(self.key, self.page_idx, self.generation);
     }
 }
 

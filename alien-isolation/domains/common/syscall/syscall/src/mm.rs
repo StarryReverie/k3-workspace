@@ -39,9 +39,12 @@ pub fn sys_mmap(
         return Err(AlienError::EINVAL);
     }
     let prot = ProtFlags::from_bits_truncate(prot as _);
-    let _ty = MMapType::try_from((flags as u32 & MMAP_TYPE_MASK) as u8)
+    // Keep the low MAP_SHARED/MAP_PRIVATE bits. `MMapFlags` does not define
+    // them, so truncating here would silently turn a shared mapping private.
+    let flags_bits = flags as u32;
+    let _ty = MMapType::try_from((flags_bits & MMAP_TYPE_MASK) as u8)
         .map_err(|_| AlienError::EINVAL)?;
-    let flags = MMapFlags::from_bits_truncate(flags as u32);
+    let flags = MMapFlags::from_bits_truncate(flags_bits);
 
     if flags.contains(MMapFlags::MAP_ANONYMOUS) && offset != 0 {
         return Err(AlienError::EINVAL);
@@ -50,7 +53,7 @@ pub fn sys_mmap(
         "mmap: start: {:#x}, len: {:#x}, prot: {:?}, flags: {:?}, fd: {}, offset: {:#x}",
         addr, len, prot, flags, fd, offset
     );
-    let res = task_domain.do_mmap(addr, len, prot.bits(), flags.bits(), fd, offset);
+    let res = task_domain.do_mmap(addr, len, prot.bits(), flags_bits, fd, offset);
     info!("mmap: res: {:#x?}", res);
     res
 }
