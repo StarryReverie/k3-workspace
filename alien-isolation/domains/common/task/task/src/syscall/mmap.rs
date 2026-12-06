@@ -211,24 +211,37 @@ pub fn do_munmap(start: usize, len: usize) -> AlienResult<isize> {
     Ok(0)
 }
 
+const MADV_NORMAL: usize = 0;
+const MADV_RANDOM: usize = 1;
+const MADV_SEQUENTIAL: usize = 2;
+const MADV_WILLNEED: usize = 3;
 const MADV_DONTNEED: usize = 4;
 
-/// `madvise(2)` for file-backed read-only mappings.
+/// `madvise(2)`.
 ///
 /// `MADV_DONTNEED` unmaps the requested pages from this task and then drops
 /// the corresponding page cache entries. The mapping itself stays registered,
 /// so a later access faults the page back in from the file.
 ///
-/// Anonymous mappings are rejected: they are one large `VmArea` and the fault
-/// path has no zero-fill refault yet. Returning `EINVAL` is deliberate; do not
-/// make unsupported advice silently succeed.
+/// `MADV_WILLNEED` fills the file pages into the VFS page cache without
+/// creating a user mapping.
+///
+/// `MADV_NORMAL`, `MADV_RANDOM` and `MADV_SEQUENTIAL` are pure access-pattern
+/// hints; ignoring them is a valid implementation and they return success.
+/// Every other advice returns `EINVAL` rather than silently succeeding.
 pub fn do_madvise(addr: usize, len: usize, advice: usize) -> AlienResult<isize> {
     if len == 0 {
         return Ok(0);
     }
-    if advice != MADV_DONTNEED {
-        return Err(AlienError::EINVAL);
+    match advice {
+        MADV_DONTNEED => do_madvise_dontneed(addr, len),
+        MADV_WILLNEED => do_madvise_willneed(addr, len),
+        MADV_NORMAL | MADV_RANDOM | MADV_SEQUENTIAL => Ok(0),
+        _ => Err(AlienError::EINVAL),
     }
+}
+
+fn do_madvise_dontneed(addr: usize, len: usize) -> AlienResult<isize> {
     if addr % FRAME_SIZE != 0 {
         return Err(AlienError::EINVAL);
     }
@@ -257,6 +270,33 @@ pub fn do_madvise(addr: usize, len: usize, advice: usize) -> AlienResult<isize> 
 
     let file_offset = region.offset as u64 + (addr - region.start) as u64;
     file.invalidate_pages(file_offset, end - addr)?;
+    Ok(0)
+}
+
+fn do_madvise_willneed(addr: usize, len: usize) -> AlienResult<isize> {
+    if addr % FRAME_SIZE != 0 {
+        return Err(AlienError::EINVAL);
+    }
+    let end = addr.checked_add(len).ok_or(AlienError::EINVAL)?;
+    let task = current_task().unwrap();
+
+    let region = {
+        let mmap = task.mmap.lock();
+        mmap.get_region(addr).cloned()
+    }
+    .ok_or(AlienError::EINVAL)?;
+
+    if end > region.start + region.len {
+        return Err(AlienError::EINVAL);
+    }
+    let Some(file) = region.fd.clone() else {
+        // Anonymous memory has no backing file; there is nothing to read
+        // ahead. This is a valid no-op hint.
+        return Ok(0);
+    };
+    let end = align_up_4k(end);
+    let file_offset = region.offset as u64 + (addr - region.start) as u64;
+    file.prefetch(file_offset, end - addr)?;
     Ok(0)
 }
 
