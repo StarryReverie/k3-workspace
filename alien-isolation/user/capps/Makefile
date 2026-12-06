@@ -11,7 +11,7 @@ CFLAGS ?= -static -O2 -Wall -Wextra -fno-strict-aliasing
 LDLIBS ?= -lm
 OUT ?= build
 
-APPS := hello llama2
+APPS := hello llama2 madvise
 
 all: $(addprefix $(OUT)/,$(APPS))
 

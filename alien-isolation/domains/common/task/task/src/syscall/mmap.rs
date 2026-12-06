@@ -211,6 +211,55 @@ pub fn do_munmap(start: usize, len: usize) -> AlienResult<isize> {
     Ok(0)
 }
 
+const MADV_DONTNEED: usize = 4;
+
+/// `madvise(2)` for file-backed read-only mappings.
+///
+/// `MADV_DONTNEED` unmaps the requested pages from this task and then drops
+/// the corresponding page cache entries. The mapping itself stays registered,
+/// so a later access faults the page back in from the file.
+///
+/// Anonymous mappings are rejected: they are one large `VmArea` and the fault
+/// path has no zero-fill refault yet. Returning `EINVAL` is deliberate; do not
+/// make unsupported advice silently succeed.
+pub fn do_madvise(addr: usize, len: usize, advice: usize) -> AlienResult<isize> {
+    if len == 0 {
+        return Ok(0);
+    }
+    if advice != MADV_DONTNEED {
+        return Err(AlienError::EINVAL);
+    }
+    if addr % FRAME_SIZE != 0 {
+        return Err(AlienError::EINVAL);
+    }
+    let end = addr.checked_add(len).ok_or(AlienError::EINVAL)?;
+    let task = current_task().unwrap();
+
+    let region = {
+        let mmap = task.mmap.lock();
+        mmap.get_region(addr).cloned()
+    }
+    .ok_or(AlienError::EINVAL)?;
+
+    if end > region.start + region.len {
+        return Err(AlienError::EINVAL);
+    }
+    let Some(file) = region.fd.clone() else {
+        return Err(AlienError::EINVAL);
+    };
+    let end = align_up_4k(end);
+
+    for page in (addr..end).step_by(FRAME_SIZE) {
+        if task.address_space.lock().query(page).is_ok() {
+            let _ = task.address_space.lock().unmap(page);
+        }
+    }
+
+    let file_offset = region.offset as u64 + (addr - region.start) as u64;
+    file.invalidate_pages(file_offset, end - addr)?;
+    Ok(0)
+}
+
 pub fn do_mprotect(addr: usize, len: usize, prot: u32) -> AlienResult<isize> {
     let prot = ProtFlags::from_bits_truncate(prot as _);
     let task = current_task().unwrap();
