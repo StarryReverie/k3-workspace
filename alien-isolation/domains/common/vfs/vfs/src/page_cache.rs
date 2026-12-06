@@ -46,6 +46,9 @@ struct CachedPage {
     /// `put_page`. A mapped page keeps this above zero.
     map_refs: usize,
     last_used: u64,
+    /// Set when an invalidation hits a page that is still loading. The loader
+    /// discards the result instead of publishing stale data.
+    invalidated: bool,
 }
 
 struct PageCache {
@@ -86,8 +89,10 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
         cache.clock += 1;
         let now = cache.clock;
 
-        match cache.pages.get_mut(&(key, page_idx)) {
-            Some(page) if page.state == PageState::Ready => {
+        let state = cache.pages.get(&(key, page_idx)).map(|page| page.state);
+        match state {
+            Some(PageState::Ready) => {
+                let page = cache.pages.get_mut(&(key, page_idx)).unwrap();
                 page.map_refs += 1;
                 page.last_used = now;
                 let pa = page
@@ -99,11 +104,17 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
                 cache.hits += 1;
                 return Ok(pa);
             }
-            Some(page) if page.state == PageState::Failed => return Err(AlienError::EIO),
-            Some(page) => {
+            Some(PageState::Failed) => {
+                // A failed load is retried by the next caller instead of
+                // poisoning the page forever.
+                cache.pages.remove(&(key, page_idx));
+                continue;
+            }
+            Some(PageState::Loading) => {
                 // Another task is filling this page. Sleep until it finishes
                 // and then re-check the state.
                 let tid = basic::current_tid()?.ok_or(AlienError::EINVAL)?;
+                let page = cache.pages.get_mut(&(key, page_idx)).unwrap();
                 page.waiters.push(tid);
                 drop(cache);
                 basic::wait_now()?;
@@ -119,6 +130,7 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
                         waiters: Vec::new(),
                         map_refs: 0,
                         last_used: now,
+                        invalidated: false,
                     },
                 );
                 drop(cache);
@@ -126,9 +138,24 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
                 let loaded = load_page(page_idx, file);
 
                 let mut cache = PAGE_CACHE.lock();
-                let page = cache.pages.get_mut(&(key, page_idx)).unwrap();
+                let Some(page) = cache.pages.get_mut(&(key, page_idx)) else {
+                    // The entry can only disappear if a loader raced with
+                    // removal; returning EIO is safer than panicking.
+                    drop(cache);
+                    return Err(AlienError::EIO);
+                };
                 match loaded {
                     Ok(frame) => {
+                        if page.invalidated {
+                            // An invalidate arrived while we were reading.
+                            // Do not publish the stale frame; wake the waiters
+                            // and retry with the current file contents.
+                            let waiters = core::mem::take(&mut page.waiters);
+                            cache.pages.remove(&(key, page_idx));
+                            drop(cache);
+                            wake_all(&waiters);
+                            continue;
+                        }
                         let pa = frame.start_phy_addr().as_usize();
                         page.frame = Some(frame);
                         page.state = PageState::Ready;
@@ -171,23 +198,43 @@ pub fn invalidate(key: PageKey, offset: u64, len: usize) {
     }
     let page_size = FRAME_SIZE as u64;
     let start = offset / page_size;
-    let end = (offset + len as u64 + page_size - 1) / page_size;
+    let end = (offset.saturating_add(len as u64).saturating_add(page_size - 1)) / page_size;
     let mut cache = PAGE_CACHE.lock();
-    let before = cache.pages.len();
-    cache
-        .pages
-        .retain(|(k, idx), page| !(*k == key && *idx >= start && *idx < end && page.map_refs == 0));
-    cache.invalidations += (before - cache.pages.len()) as u64;
+    let mut invalidated = 0;
+    cache.pages.retain(|(k, idx), page| {
+        if !(*k == key && *idx >= start && *idx < end) || page.map_refs > 0 {
+            return true;
+        }
+        if page.state == PageState::Loading {
+            // A loader is in flight. Mark it so the result is discarded, and
+            // keep the entry (and its waiters) alive.
+            page.invalidated = true;
+            invalidated += 1;
+            return true;
+        }
+        invalidated += 1;
+        false
+    });
+    cache.invalidations += invalidated;
 }
 
 /// Drop every unmapped page of `key`.
 pub fn invalidate_all(key: PageKey) {
     let mut cache = PAGE_CACHE.lock();
-    let before = cache.pages.len();
-    cache
-        .pages
-        .retain(|(k, _), page| !(*k == key && page.map_refs == 0));
-    cache.invalidations += (before - cache.pages.len()) as u64;
+    let mut invalidated = 0;
+    cache.pages.retain(|(k, _), page| {
+        if *k != key || page.map_refs > 0 {
+            return true;
+        }
+        if page.state == PageState::Loading {
+            page.invalidated = true;
+            invalidated += 1;
+            return true;
+        }
+        invalidated += 1;
+        false
+    });
+    cache.invalidations += invalidated;
 }
 
 /// Fill pages in `[offset, offset + len)` without keeping any reference.
@@ -219,13 +266,19 @@ pub fn prefetch(
     for page_idx in start..end {
         let load = {
             let mut cache = PAGE_CACHE.lock();
+            cache.clock += 1;
+            let now = cache.clock;
             cache.prefetch_pages += 1;
-            match cache.pages.get(&(key, page_idx)) {
-                Some(page) if page.state == PageState::Ready => {
+            let state = cache.pages.get(&(key, page_idx)).map(|page| page.state);
+            match state {
+                Some(PageState::Ready) => {
+                    if let Some(page) = cache.pages.get_mut(&(key, page_idx)) {
+                        page.last_used = now;
+                    }
                     cache.prefetch_hits += 1;
                     false
                 }
-                Some(page) if page.state == PageState::Loading => {
+                Some(PageState::Loading) => {
                     cache.prefetch_skips += 1;
                     false
                 }
@@ -263,6 +316,11 @@ pub fn stats() -> PageCacheStats {
         .values()
         .filter(|page| page.state == PageState::Loading)
         .count() as u64;
+    let resident = cache
+        .pages
+        .values()
+        .filter(|page| page.frame.is_some())
+        .count() as u64;
     PageCacheStats {
         pages,
         mapped,
@@ -275,7 +333,7 @@ pub fn stats() -> PageCacheStats {
         prefetch_loads: cache.prefetch_loads,
         prefetch_hits: cache.prefetch_hits,
         prefetch_skips: cache.prefetch_skips,
-        resident_bytes: pages.saturating_mul(FRAME_SIZE as u64),
+        resident_bytes: resident.saturating_mul(FRAME_SIZE as u64),
     }
 }
 
@@ -301,6 +359,18 @@ fn wake_all(waiters: &[usize]) {
 
 fn evict_one(cache: &mut PageCache) {
     if cache.pages.len() < MAX_CACHED_PAGES {
+        return;
+    }
+    // Failed entries occupy a slot but hold no frame; drop one first so a
+    // transient I/O error cannot pin the cache forever.
+    let failed = cache
+        .pages
+        .iter()
+        .find(|(_, page)| page.state == PageState::Failed && page.map_refs == 0)
+        .map(|(key, _)| *key);
+    if let Some(key) = failed {
+        cache.pages.remove(&key);
+        cache.evictions += 1;
         return;
     }
     let victim = cache
