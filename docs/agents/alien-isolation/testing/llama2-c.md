@@ -144,6 +144,7 @@ invalidations                              0
 - 文件页二次映射命中页缓存（`mmap=aa`），`munmap` 正常释放；
 - `read()` 与 mmap 走同一份 VFS 页缓存；
 - `/proc/pagecache` 能读到命中、未命中、淘汰和常驻页数；
+- `test-qemu.py pagecache` 场景通过；
 - 同一文件第二次 `read()` 命中页缓存；
 - 写入后重新读取的 `fat-write` 场景通过；
 - llama2.c 260K 模型生成连贯文本并正常退出。

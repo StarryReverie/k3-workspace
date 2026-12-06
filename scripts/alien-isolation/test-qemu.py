@@ -80,6 +80,18 @@ SCENARIOS = {
     "smp-2": Scenario("smp-2", 2, marker="M1_SMP2_OK"),
     "smp-4": Scenario("smp-4", 4, marker="M1_SMP4_OK"),
     "smp-8": Scenario("smp-8", 8, marker="M1_SMP8_OK"),
+    # Read the VFS page cache counters through procfs.
+    "pagecache": Scenario(
+        "pagecache",
+        2,
+        marker="M8_PAGECACHE_OK",
+        commands=(
+            (
+                'while IFS= read -r l; do echo "PC:$l"; done < /proc/pagecache',
+                r"(?m)^PC:invalidations\s+[0-9]+\s*$",
+            ),
+        ),
+    ),
     "disk-load": Scenario("disk-load", 2, disk_load=True, marker="M1_DISK_OK"),
     # Create a file through the FAT mount, close it (which flushes the block
     # cache), then read it back. The host checks the FAT image after QEMU exits.
@@ -129,6 +141,7 @@ ALIASES = {
         "smp-2",
         "smp-4",
         "smp-8",
+        "pagecache",
         "disk-load",
         "fat-write",
         "blk-crash",
