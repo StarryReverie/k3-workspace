@@ -10,7 +10,7 @@ use basic::{
     AlienResult,
 };
 use downcast_rs::{impl_downcast, DowncastSync};
-use interface::InodeID;
+use interface::{InodeID, PageKey};
 use shared_heap::DVec;
 use storage::CustomStorge;
 use vfs_common::meta::KernelFileMeta;
@@ -111,6 +111,10 @@ pub trait File: DowncastSync + Debug {
     }
     fn dentry(&self) -> Arc<dyn VfsDentry>;
     fn inode(&self) -> Arc<dyn VfsInode>;
+    /// Stable identity used by the VFS page cache, if the file has one.
+    fn page_cache_key(&self) -> Option<PageKey> {
+        None
+    }
     fn readdir(&self, _buf: &mut [u8]) -> AlienResult<usize> {
         Err(LinuxErrno::ENOSYS)
     }
@@ -152,6 +156,7 @@ impl File for KernelFile {
         let res = inode.read_at(offset, buf)?;
         Ok(res)
     }
+
 
     fn write_at(&self, offset: u64, buf: &DVec<u8>) -> AlienResult<usize> {
         if buf.is_empty() {
@@ -222,6 +227,20 @@ impl File for KernelFile {
     }
     fn inode(&self) -> Arc<dyn VfsInode> {
         self.dentry.inode().unwrap()
+    }
+    fn page_cache_key(&self) -> Option<PageKey> {
+        let meta = self.meta.lock();
+        // FNV-1a over the filesystem domain name. Combined with the inode id
+        // inside that domain this identifies the file across separate opens.
+        let mut fs = 0xcbf2_9ce4_8422_2325u64;
+        for byte in meta.fs_domain_ident.iter() {
+            fs ^= *byte as u64;
+            fs = fs.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Some(PageKey {
+            fs,
+            inode: meta.real_inode_id,
+        })
     }
     fn readdir(&self, buf: &mut [u8]) -> AlienResult<usize> {
         let inode = self.inode();

@@ -4,13 +4,36 @@ use pconst::{epoll::EpollEvent, io::SeekFrom};
 use shared_heap::{DBox, DVec};
 use vfscore::utils::{VfsFileStat, VfsNodeType, VfsPollEvents};
 
-use super::AlienResult;
+use super::{AlienError, AlienResult};
 use crate::{Basic, SocketID};
 pub type InodeID = u64;
 pub const VFS_ROOT_ID: InodeID = 0;
 pub const VFS_STDIN_ID: InodeID = 1;
 pub const VFS_STDOUT_ID: InodeID = 2;
 pub const VFS_STDERR_ID: InodeID = 3;
+
+/// Identity of a file in the VFS page cache.
+///
+/// `fs` is a hash of the filesystem domain name and `inode` is the inode id
+/// inside that filesystem domain. Two different VFS handles for the same file
+/// produce the same key, so they share cached pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PageKey {
+    pub fs: u64,
+    pub inode: u64,
+}
+
+/// A page frame returned by the VFS page cache.
+///
+/// `pa` is a machine physical address. The page is owned by the VFS page
+/// cache; the caller only maps or copies it and must call `put_page` with
+/// `key` when the reference is released.
+#[derive(Clone, Copy, Debug)]
+pub struct PageInfo {
+    pub pa: usize,
+    pub len: usize,
+    pub key: PageKey,
+}
 
 pub struct DirEntryWrapper {
     /// ino is an inode number
@@ -57,6 +80,18 @@ pub trait VfsDomain: Basic + DowncastSync {
         offset: u64,
         buf: DVec<u8>,
     ) -> AlienResult<(DVec<u8>, usize)>;
+
+    /// Return the cached page containing `page_idx`.
+    ///
+    /// The page is pinned until the caller releases it with `put_page`.
+    fn get_page(&self, _inode: InodeID, _page_idx: u64) -> AlienResult<PageInfo> {
+        Err(AlienError::ENOSYS)
+    }
+
+    /// Release one reference obtained from `get_page`.
+    fn put_page(&self, _key: PageKey, _page_idx: u64) -> AlienResult<()> {
+        Err(AlienError::ENOSYS)
+    }
 
     fn vfs_read(&self, inode: InodeID, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)>;
 

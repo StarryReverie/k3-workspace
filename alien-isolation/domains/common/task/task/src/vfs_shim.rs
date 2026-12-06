@@ -4,7 +4,9 @@ use basic::{
     constants::{io::OpenFlags, AT_FDCWD},
     AlienError, AlienResult,
 };
-use interface::{InodeID, VfsDomain, VFS_ROOT_ID, VFS_STDIN_ID, VFS_STDOUT_ID};
+use interface::{
+    InodeID, PageInfo, PageKey, VfsDomain, VFS_ROOT_ID, VFS_STDIN_ID, VFS_STDOUT_ID,
+};
 use shared_heap::{DBox, DVec};
 use spin::{Lazy, Once};
 use vfscore::utils::VfsFileStat;
@@ -48,6 +50,27 @@ impl ShimFile {
     ) -> AlienResult<(DVec<u8>, usize)> {
         let res = VFS_DOMAIN.get().unwrap().vfs_read_at(self.id, offset, buf);
         res
+    }
+
+    /// Ask the VFS page cache for the page at `page_idx`. The returned frame
+    /// stays owned by the VFS; the caller must release it with
+    /// [`put_page`].
+    pub(crate) fn get_page(&self, page_idx: u64) -> AlienResult<PageInfo> {
+        VFS_DOMAIN
+            .get()
+            .ok_or(AlienError::EINVAL)?
+            .get_page(self.id, page_idx)
+    }
+}
+
+/// Release a VFS page cache reference.
+///
+/// This runs from `CachedPageRef::drop`, including address-space teardown, so
+/// it must not require the file handle to still be open. The key travels with
+/// the mapping for that reason.
+pub(crate) fn put_page(key: PageKey, page_idx: u64) {
+    if let Some(vfs) = VFS_DOMAIN.get() {
+        let _ = vfs.put_page(key, page_idx);
     }
 }
 

@@ -1,0 +1,200 @@
+//! The single file page cache, owned by the VFS domain.
+//!
+//! Pages are keyed by `(PageKey, page_idx)` and hold 4 KiB frames. `read()`,
+//! mmap and (later) prefetch all resolve to the same frame, so a file page has
+//! exactly one copy in the VFS. The block cache below the filesystem may still
+//! hold a block-level copy while a page is being filled; that is a separate
+//! layer and is not used to satisfy mmap directly.
+//!
+//! A page is loaded at most once: concurrent faults on a `Loading` entry sleep
+//! until the loader publishes `Ready` or `Failed`. Mapped pages are pinned
+//! (`map_refs > 0`) and are never evicted; unmapped pages are evicted in
+//! least-recently-used order once the cache exceeds its budget.
+
+use alloc::{collections::BTreeMap, vec::Vec};
+use core::cmp::min;
+
+use basic::{
+    config::FRAME_SIZE, sync::Mutex, vm::frame::FrameTracker, AlienError, AlienResult,
+};
+use interface::PageKey;
+use shared_heap::DVec;
+use spin::Lazy;
+
+use crate::kfile::File;
+
+/// 8192 pages, i.e. 32 MiB. Pages that are actually mapped stay resident
+/// regardless of this budget.
+const MAX_CACHED_PAGES: usize = 8192;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageState {
+    Loading,
+    Ready,
+    Failed,
+}
+
+struct CachedPage {
+    state: PageState,
+    frame: Option<FrameTracker>,
+    waiters: Vec<usize>,
+    /// Number of references handed out by `get_page` and not yet returned by
+    /// `put_page`. A mapped page keeps this above zero.
+    map_refs: usize,
+    last_used: u64,
+}
+
+struct PageCache {
+    pages: BTreeMap<(PageKey, u64), CachedPage>,
+    clock: u64,
+}
+
+static PAGE_CACHE: Lazy<Mutex<PageCache>> = Lazy::new(|| {
+    Mutex::new(PageCache {
+        pages: BTreeMap::new(),
+        clock: 0,
+    })
+});
+
+/// Return the physical address of `page_idx`, loading it if necessary.
+///
+/// The returned page is pinned; the caller must call [`put`] when it releases
+/// its reference. The cache keeps the owning `FrameTracker`.
+pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<usize> {
+    loop {
+        let mut cache = PAGE_CACHE.lock();
+        cache.clock += 1;
+        let now = cache.clock;
+
+        match cache.pages.get_mut(&(key, page_idx)) {
+            Some(page) if page.state == PageState::Ready => {
+                page.map_refs += 1;
+                page.last_used = now;
+                let pa = page
+                    .frame
+                    .as_ref()
+                    .ok_or(AlienError::EIO)?
+                    .start_phy_addr()
+                    .as_usize();
+                return Ok(pa);
+            }
+            Some(page) if page.state == PageState::Failed => return Err(AlienError::EIO),
+            Some(page) => {
+                // Another task is filling this page. Sleep until it finishes
+                // and then re-check the state.
+                let tid = basic::current_tid()?.ok_or(AlienError::EINVAL)?;
+                page.waiters.push(tid);
+                drop(cache);
+                basic::wait_now()?;
+            }
+            None => {
+                evict_one(&mut cache);
+                cache.pages.insert(
+                    (key, page_idx),
+                    CachedPage {
+                        state: PageState::Loading,
+                        frame: None,
+                        waiters: Vec::new(),
+                        map_refs: 0,
+                        last_used: now,
+                    },
+                );
+                drop(cache);
+
+                let loaded = load_page(page_idx, file);
+
+                let mut cache = PAGE_CACHE.lock();
+                let page = cache.pages.get_mut(&(key, page_idx)).unwrap();
+                match loaded {
+                    Ok(frame) => {
+                        let pa = frame.start_phy_addr().as_usize();
+                        page.frame = Some(frame);
+                        page.state = PageState::Ready;
+                        page.map_refs = 1;
+                        page.last_used = now;
+                        let waiters = core::mem::take(&mut page.waiters);
+                        drop(cache);
+                        wake_all(&waiters);
+                        return Ok(pa);
+                    }
+                    Err(err) => {
+                        page.state = PageState::Failed;
+                        let waiters = core::mem::take(&mut page.waiters);
+                        drop(cache);
+                        wake_all(&waiters);
+                        return Err(err);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Release one reference obtained from [`get_or_load`].
+pub fn put(key: PageKey, page_idx: u64) {
+    let mut cache = PAGE_CACHE.lock();
+    if let Some(page) = cache.pages.get_mut(&(key, page_idx)) {
+        page.map_refs = page.map_refs.saturating_sub(1);
+    }
+}
+
+/// Drop cached pages in `[offset, offset + len)` that nobody maps.
+///
+/// Mapped pages are left in place: phase one only supports read-only mmap, so
+/// a write cannot change data that a mapping observes. When writable mappings
+/// land, this must invalidate mapped pages through their `generation`.
+pub fn invalidate(key: PageKey, offset: u64, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let page_size = FRAME_SIZE as u64;
+    let start = offset / page_size;
+    let end = (offset + len as u64 + page_size - 1) / page_size;
+    let mut cache = PAGE_CACHE.lock();
+    cache
+        .pages
+        .retain(|(k, idx), page| !(*k == key && *idx >= start && *idx < end && page.map_refs == 0));
+}
+
+/// Drop every unmapped page of `key`.
+pub fn invalidate_all(key: PageKey) {
+    let mut cache = PAGE_CACHE.lock();
+    cache
+        .pages
+        .retain(|(k, _), page| !(*k == key && page.map_refs == 0));
+}
+
+fn load_page(page_idx: u64, file: &dyn File) -> AlienResult<FrameTracker> {
+    let offset = page_idx
+        .checked_mul(FRAME_SIZE as u64)
+        .ok_or(AlienError::EINVAL)?;
+    let buf = DVec::<u8>::new_uninit(FRAME_SIZE);
+    let (buf, n) = file.read_at(offset, buf)?;
+    let n = min(n, FRAME_SIZE);
+
+    let frame = FrameTracker::new(1);
+    frame.clear();
+    frame.as_mut_slice_with::<u8>(0)[..n].copy_from_slice(&buf.as_slice()[..n]);
+    Ok(frame)
+}
+
+fn wake_all(waiters: &[usize]) {
+    for tid in waiters {
+        let _ = basic::wake_up_wait_task(*tid);
+    }
+}
+
+fn evict_one(cache: &mut PageCache) {
+    if cache.pages.len() < MAX_CACHED_PAGES {
+        return;
+    }
+    let victim = cache
+        .pages
+        .iter()
+        .filter(|(_, page)| page.state == PageState::Ready && page.map_refs == 0)
+        .min_by_key(|(_, page)| page.last_used)
+        .map(|(key, _)| *key);
+    if let Some(key) = victim {
+        cache.pages.remove(&key);
+    }
+}

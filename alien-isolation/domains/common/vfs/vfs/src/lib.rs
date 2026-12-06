@@ -10,6 +10,7 @@ use alloc::{boxed::Box, collections::BTreeMap, sync::Arc};
 use core::sync::atomic::{AtomicBool, AtomicU64};
 
 use basic::{
+    config::FRAME_SIZE,
     constants::{
         epoll::{EpollCtlOp, EpollEvent},
         io::{Fcntl64Cmd, OpenFlags, PollEvents, SeekFrom, UnlinkatFlags},
@@ -20,7 +21,8 @@ use basic::{
     *,
 };
 use interface::{
-    define_unwind_for_VfsDomain, Basic, DomainType, InodeID, NetDomain, SocketID, VfsDomain,
+    define_unwind_for_VfsDomain, Basic, DomainType, InodeID, NetDomain, PageInfo, PageKey,
+    SocketID, VfsDomain,
 };
 use log::debug;
 use shared_heap::{DBox, DVec};
@@ -46,6 +48,7 @@ mod epoll;
 mod eventfd;
 mod initrd;
 mod kfile;
+mod page_cache;
 mod pipe;
 mod pipefs;
 mod procfs;
@@ -94,6 +97,12 @@ fn remove_file(inode: InodeID) {
 
 fn get_file(inode: InodeID) -> Option<Arc<dyn File>> {
     VFS_MAP.read().get(&inode).cloned()
+}
+
+fn invalidate_file_pages(file: &Arc<dyn File>, offset: u64, len: usize) {
+    if let Some(key) = file.page_cache_key() {
+        page_cache::invalidate(key, offset, len);
+    }
 }
 
 #[derive(Debug)]
@@ -189,6 +198,22 @@ impl VfsDomain for VfsDomainImpl {
         let res = file.read_at(offset, buf)?;
         Ok(res)
     }
+
+    fn get_page(&self, inode: InodeID, page_idx: u64) -> AlienResult<PageInfo> {
+        let file = get_file(inode).ok_or(AlienError::EINVAL)?;
+        let key = file.page_cache_key().ok_or(AlienError::EINVAL)?;
+        let pa = page_cache::get_or_load(key, page_idx, file.as_ref())?;
+        Ok(PageInfo {
+            pa,
+            len: FRAME_SIZE,
+            key,
+        })
+    }
+
+    fn put_page(&self, key: PageKey, page_idx: u64) -> AlienResult<()> {
+        page_cache::put(key, page_idx);
+        Ok(())
+    }
     fn vfs_read(&self, inode: InodeID, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
         let file = get_file(inode).unwrap();
         let res = file.read(buf)?;
@@ -203,20 +228,22 @@ impl VfsDomain for VfsDomainImpl {
     ) -> AlienResult<usize> {
         let file = get_file(inode).unwrap();
         let res = file.write_at(offset, &buf)?;
+        invalidate_file_pages(&file, offset, res);
         Ok(res)
     }
 
     fn vfs_write(&self, inode: InodeID, buf: &DVec<u8>, w_len: usize) -> AlienResult<usize> {
         let file = get_file(inode).unwrap();
-        if buf.len() != w_len {
+        let pos = file.seek(SeekFrom::Current(0))?;
+        let res = if buf.len() != w_len {
             println_color!(31, "vfs_write: buf.len() != w_len");
             let buf = DVec::from_slice(&buf.as_slice()[..w_len]);
-            let res = file.write(&buf)?;
-            Ok(res)
+            file.write(&buf)?
         } else {
-            let res = file.write(buf)?;
-            Ok(res)
-        }
+            file.write(buf)?
+        };
+        invalidate_file_pages(&file, pos, res);
+        Ok(res)
     }
     fn vfs_flush(&self, inode: InodeID) -> AlienResult<()> {
         let file = get_file(inode).unwrap();
@@ -254,6 +281,9 @@ impl VfsDomain for VfsDomainImpl {
     fn vfs_ftruncate(&self, inode: InodeID, len: u64) -> AlienResult<()> {
         let file = get_file(inode).unwrap();
         file.truncate(len)?;
+        if let Some(key) = file.page_cache_key() {
+            page_cache::invalidate_all(key);
+        }
         Ok(())
     }
 
