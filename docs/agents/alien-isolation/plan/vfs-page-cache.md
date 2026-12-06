@@ -195,6 +195,8 @@ resident_bytes`，通过 `VfsDomain::page_cache_stats` 返回，并由
 
 ### 4.2 并发与失败处理
 
+- 内核等待队列把“等待任务”和“先到的唤醒”放在同一把锁下；唤醒早于
+  `wait_now` 时记入 pending，等待者下次进入 `wait_now` 立即返回，不会丢失；
 - `invalidate` 遇到 `Loading` 页时只设置 `invalidated`，不删除条目；
   加载完成后丢弃结果、唤醒 waiter 并重试；
 - `Failed` 页在下一次 `get_or_load` 时移除并重试，LRU 优先淘汰 `Failed`；
@@ -243,8 +245,11 @@ sys_read
 - `write` 走原路径，完成后失效范围内页；
 - 未映射页直接删除；已映射页移入 `retired`，旧映射保留旧副本；
 - `truncate` 对文件的所有页做同样处理；
-- `unlink` 尚未失效缓存，只读权重场景不触发，后续补；
+- `unlink` 和覆盖目标的 `rename` 在成功后失效目标文件的页；
+- 独立 `O_APPEND` 句柄共享追加门，并在写前读取当前 `st_size`；
 - mmap 只允许 `PROT_READ` 和 `MAP_PRIVATE`；
+- 整页越过 EOF 的缺页返回 `EFAULT`，trap 终止任务；已有映射的 PTE 尚未
+  在 `truncate` 时撤销；
 - `MAP_SHARED` 返回 `EINVAL`，因为旧映射无法观察其他句柄的写入；
 - 第二阶段再做脏页、写回与共享映射。
 
@@ -318,7 +323,14 @@ prefetch(inode, offset, len)
   竞态、失败页重试、偏移预留、`mprotect`、offset 对齐和 fatfs extent
   缓存修复；
 - `f2bb580`：C1–C6 正确性修复（generation 与退役页、PA/VA 分离、域替换
-  屏障、`MAP_FIXED` 拒绝覆盖、可睡眠偏移串行化、特殊文件偏移）。
+  屏障、`MAP_FIXED` 拒绝覆盖、可睡眠偏移串行化、特殊文件偏移）；
+- `1f4f345`：等待队列 pending 唤醒，关闭丢失唤醒；
+- `70ab3ae`：`unlink`/覆盖 `rename` 失效页缓存；
+- `cca3095`：`O_APPEND` 按当前 EOF 追加；
+- `4397eed`：映射越过 EOF 终止任务，不再返回零页；
+- `ccba808`：部分读失败返回已复制长度；
+- `529df21`：任务退出释放偏移门；
+- `d6a66b6`：`PROT_EXEC` 映射补重叠检查。
 
 P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据缓存。
 
@@ -344,7 +356,10 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | `domains/common/syscall/syscall/src/task/resource.rs` | `madvise` 转发 |
 | `user/capps/madvise.c` | `MADV_DONTNEED` 回归程序 |
 | `user/capps/prefetch.c` | `MADV_WILLNEED` 回归程序 |
-| `user/capps/pagecache.c` | generation、`MAP_SHARED` 与 `MAP_FIXED` 回归程序 |
+| `user/capps/pagecache.c` | generation、`O_APPEND`、`MAP_SHARED` 与 `MAP_FIXED` 回归程序 |
+| `user/capps/mmap-oob.c` | 映射越过 EOF 的任务终止回归程序 |
+| `kernel/src/task/scheduler.rs` | 等待队列 pending 唤醒 |
+| `kernel/src/trap/mod.rs` | 缺页无法解析时终止任务 |
 
 `vfs2` 先给默认实现返回 `ENOSYS`，避免破坏现有磁盘加载测试。
 
@@ -355,6 +370,12 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | `put_page` 在 Drop 里执行 | 只做短临界区递减，不分配、不睡眠、不释放帧 |
 | VFS 域热替换 | `prepare_replace` 在有映射页或在途加载时返回 `EBUSY`；窗口内禁止新查找 |
 | 锁顺序 | 页缓存锁、FS 锁、块层锁固定顺序；填充不持页缓存锁读盘 |
+| 等待唤醒 | 等待队列与 pending 集合同锁；先到的唤醒不会丢失 |
+| 偏移门退出 | `do_exit` 通知 VFS 释放 tid，owner 转交下一个 waiter |
+| `O_APPEND` | 独立句柄共享追加门，写前读取 `st_size` |
+| 映射越过 EOF | 整页在 EOF 后返回 `EFAULT`；任务以退出码 139 结束 |
+| `truncate` 后旧映射 | 尚无反向映射可撤销 PTE；只有下一次缺页检查 EOF |
+| 部分读错误 | 至少复制一页后返回短读长度 |
 | `invalidate` 与 `Loading` | `Loading` 页设置 `invalidated`，加载后重试，不删除 waiter |
 | 失败页 | `Failed` 页下一次访问移除并重试，LRU 优先淘汰 |
 | 偏移并发 | `OffsetGate` 覆盖整个偏移读写，可睡眠；`dup` 共享；不回退预留 |
@@ -367,7 +388,7 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | fatfs extent 内存 | extent 表按簇数增长；大文件需评估上限或分段加载 |
 | `PageInfo.pa` | 只用于 PTE；内核访问统一走 `kva`，不再依赖恒等映射 |
 | 填充仍有一份拷贝 | 接受；`read_page` 只解决块缓存重复，不承诺零拷贝 |
-| 写一致性 | 写与 `truncate` 退役已映射页；`unlink` 待补 |
+| 写一致性 | 写与 `truncate` 退役已映射页；`unlink`/覆盖 `rename` 失效目标页 |
 | `DONTNEED` 范围 | 只支持 file-backed 只读映射；匿名、跨 region、其他 advice 返回 `EINVAL` |
 | `WILLNEED` 阻塞 | 同步填充，单次上限 1024 页；后续改后台任务或 future |
 | 预算与 OOM | 当前超预算且无可淘汰页时允许继续增长，后续再定 `ENOMEM` 策略 |

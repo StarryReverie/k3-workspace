@@ -7,10 +7,14 @@ Scenarios:
     smp-2      two harts
     smp-4      four harts
     smp-8      eight harts
+    pagecache  read /proc/pagecache through the shell
+    pagecache-gen  generations, O_APPEND, MAP_SHARED and MAP_FIXED checks
+    mmap-oob   a mapped page past EOF terminates the task
+    madvise-dontneed / madvise-willneed  file mmap advice tests
     disk-load  two harts, load the vfs2 domain from the FAT disk with dvfs
     blk-crash  two harts, block domain built with fault injection
     block-swap two harts, replace the live block domain with sshadow_blk
-    all        smp-1, smp-2, smp-4, smp-8, disk-load, blk-crash, block-swap
+    all        every scenario above
 
 Each scenario waits for the user init to exec /bin/sh, checks every secondary
 hart reported `hart N start...`, confirms the shell with a retried round trip,

@@ -1,7 +1,7 @@
 # 页缓存正确性问题与修复记录
 
 日期：2026-12-07
-状态：C1–C6 已修复，`pagecache-gen` 场景通过
+状态：C1–C6 与后续 W1/N1/A1/E1/R1/G1/X1 已修复，全部 QEMU 场景通过
 范围：`madvise-willneed` 分支合并后记录的剩余正确性问题
 
 相关文档：[`vfs-page-cache.md`](vfs-page-cache.md)、
@@ -22,6 +22,21 @@
 | C6 | 特殊文件直接 `File::read/write` 的偏移竞态 | `KernelFile::read/write/seek` 使用同一 turnstile；无任务上下文时退化为无门控 | 已修复 |
 
 对应提交：`f2bb580 Fix the remaining page cache correctness issues`。
+
+第二轮复查又发现并修复了以下边界：
+
+| 编号 | 问题 | 处理方式 | 状态 |
+|---|---|---|---|
+| W1 | `wait_now`/`wake_up_wait_task` 丢失唤醒 | 等待队列与 pending 集合共用一把锁；先到的唤醒会记在 pending，下一次 `wait_now` 立即返回 | 已修复 |
+| N1 | `unlink`/`rename` 不失效页缓存 | 删除或覆盖前解析目标 dentry，成功后 `invalidate_all` | 已修复 |
+| A1 | `O_APPEND` 不是原子追加 | 独立的 `O_APPEND` 句柄共享一个可睡眠追加门，写入时重新读取 `st_size` | 已修复 |
+| E1 | 映射页越过 EOF 返回零页 | 缺页时检查 `st_size`，整页在 EOF 之后返回 `EFAULT`；trap 终止任务而不是 panic 内核 | 已修复 |
+| R1 | 部分读失败丢弃已读字节 | 至少复制一页后失败时返回短读长度 | 已修复 |
+| G1 | `OffsetGate` owner 随任务退出泄漏 | `do_exit` 通知 VFS 释放该 tid 的 gate，并交给下一个 waiter | 已修复 |
+| X1 | `PROT_EXEC` 映射绕过 `MAP_FIXED` 重叠检查 | 执行映射也检查元数据和页表重叠 | 已修复 |
+
+对应提交：`1f4f345`、`70ab3ae`、`cca3095`、`4397eed`、`ccba808`、
+`529df21`、`d6a66b6`。
 
 ## 2. 修复细节
 
@@ -128,40 +143,112 @@ VFS 域替换仍在 `disk-load` 场景中通过。
   的原有语义；
 - 无任务上下文的内部调用退化为不加门控，不影响 VFS 初始化阶段的读取。
 
+### W1. 丢失唤醒
+
+相关代码：`kernel/src/task/scheduler.rs`、`kernel/src/task/mod.rs`。
+
+修复：
+
+- `TASK_WAIT_QUEUE` 同时保存等待队列和 `pending` 唤醒集合；
+- `wait_now` 在同一把锁内检查 pending、设置状态并入队；
+- `wake_up_wait_task` 找不到任务时把 tid 记入 pending；
+- 任务创建和删除时清理 pending，避免 tid 复用时继承旧唤醒。
+
+### N1. 删除/覆盖后的页缓存
+
+修复：
+
+- `page_cache_key_for_dentry` 从 dentry 直接计算 `PageKey`；
+- `unlink` 成功前解析目标 dentry，成功后 `invalidate_all`；
+- 普通 `rename` 覆盖目标时，成功后失效被覆盖文件的页；
+  `RENAME_EXCHANGE` 不失效。
+
+### A1. `O_APPEND`
+
+修复：
+
+- 新增全局可睡眠 `APPEND_GATE`，独立文件描述共享；
+- `O_APPEND` 写入在 gate 内读取当前 `st_size`，写完后把偏移更新到新 EOF；
+- 非 `O_APPEND` 写入仍只使用 per-open-file gate。
+
+### E1. 映射越过 EOF
+
+修复：
+
+- `do_load_page_fault` 检查 `file_offset >= st_size`，整页在 EOF 之后返回
+  `EFAULT`；
+- 内核 trap 在 `do_load_page_fault` 失败时终止任务（退出码 139），不再
+  `panic` 整个内核；
+- 部分最后一页仍按短读零填充。
+
+仍有限制：`truncate` 变短后，已经建立的映射没有反向映射可撤销 PTE，
+旧页仍可访问；只有下一次缺页会经过 EOF 检查。
+
+### R1. 部分读失败
+
+修复：
+
+- `vfs_read_at` 在至少复制一页后遇到加载错误时返回 `Ok((buf, done))`；
+- 第一页就失败才返回错误。
+
+### G1. 退出任务持有的偏移门
+
+修复：
+
+- `VfsDomain::release_task_offsets(tid)` 遍历打开文件；
+- `KernelFile` 把 tid 从等待队列移除，若它是 owner 则交给下一个 waiter；
+- task 域在 `do_exit` 中调用该接口。
+
+### X1. 执行映射重叠
+
+修复：
+
+- `PROT_EXEC` 分支在确定地址后执行与 `MAP_FIXED` 相同的元数据重叠和页表
+  重叠检查。
+
 ## 3. 当前支持范围
 
 ```text
 只读 MAP_PRIVATE 文件映射
 写已映射文件时，映射保留旧副本，后续 read() 看到新内容
 MAP_SHARED 文件映射返回 EINVAL
-覆盖已有映射的 MAP_FIXED 返回 EINVAL
+覆盖已有映射的 MAP_FIXED / PROT_EXEC 映射返回 EINVAL
 有映射页或在途加载时拒绝替换 VFS 域（EBUSY）
 恒等映射或带偏移的 direct map（PA/VA 已分离）
+独立 O_APPEND 句柄按当前 EOF 原子追加
+unlink / 覆盖 rename 失效目标文件页
+整页越过 EOF 的缺页终止任务（退出码 139）
+部分读错误返回已复制长度
+任务退出时释放其持有的偏移门
 ```
 
 ## 4. 仍未处理
 
 这些不属于本轮正确性问题：
 
+- `truncate` 变短后，已经建立的映射没有反向映射可撤销 PTE；旧页仍可访问，
+  只有下一次缺页会经过 EOF 检查；
+- 真正的 `SIGBUS` 尚未实现，越界缺页以退出码 139 终止任务；
 - `MADV_WILLNEED` 仍是同步填充，单次最多 1024 页；
 - 匿名映射 `MADV_DONTNEED`、堆/栈 `madvise`、跨 region 和未实现 advice
   继续返回 `EINVAL`；
 - `MADV_NORMAL/RANDOM/SEQUENTIAL` 仍只是 no-op 提示；
 - fatfs extent 表按簇数缓存，大文件占用内存；
 - `prefetch_loads` 同时计入普通 `misses`，命中率口径仍需区分；
-- 缺少多线程压力测试覆盖 turnstile、退役页与同时 `WILLNEED`/`DONTNEED`；
+- 缺少多线程压力测试覆盖等待队列、turnstile、退役页与同时
+  `WILLNEED`/`DONTNEED`；
 - `vfs2` 仍使用默认页缓存接口，返回 `ENOSYS`。
 
 ## 5. 验证
 
+- `test-qemu.py all`：13 个场景全部通过；
 - `test-qemu.py pagecache-gen`：通过；
+- `test-qemu.py mmap-oob`：`OOB_RC:139`；
 - `/tests/pagecache` 输出：
 
 ```text
-C_PAGECACHE_OK fresh=B mapped=A after=B
+C_PAGECACHE_OK fresh=B mapped=A after=B append=AB
 C_PAGECACHE_DONE rc=0
 ```
 
-- `smp-2`、`pagecache`、`madvise-dontneed`、`madvise-willneed`、
-  `fat-write`、`disk-load`、`block-swap`：通过；
 - `/tests/hello` 与 llama2.c 生成继续正常。
