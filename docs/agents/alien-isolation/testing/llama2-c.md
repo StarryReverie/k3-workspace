@@ -139,16 +139,40 @@ madvise(addr, len, MADV_DONTNEED)
 
 - 只支持只读文件映射；
 - 匿名映射、跨 region、可写映射返回 `EINVAL`；
-- 未实现的 advice（包括 `WILLNEED`）也返回 `EINVAL`，不会静默成功；
+- 其他未实现的 advice 继续返回 `EINVAL`，不会静默成功；
 - `unmap` 通过 `address_space` 锁与缺页路径串行化，允许并发缺页后重新
   建立映射。
 
-### 3.7 匿名页清零
+### 3.7 `MADV_WILLNEED`
+
+`MADV_WILLNEED` 把文件页填进 VFS 页缓存，但不建立用户映射：
+
+```text
+madvise(addr, len, MADV_WILLNEED)
+  → 校验页对齐、范围在一个 MMapRegion 内
+  → file.prefetch(file_offset, len)
+       → 逐页 get_or_load + put_page
+       → 已 Ready 的页记 prefetch_hits
+       → 正在 Loading / Failed 的页跳过
+  → 返回 0，不改变 VMA
+```
+
+细节：
+
+- 匿名映射没有后备文件，`WILLNEED` 返回 0，是一个合法的空操作；
+- `MADV_NORMAL`、`MADV_RANDOM`、`MADV_SEQUENTIAL` 作为纯访问模式提示，
+  当前接受并返回 0；
+- 单次 `prefetch` 最多处理 1024 页（4 MiB），避免同步提示阻塞过久；
+- 预取页保持 `map_refs == 0`，可被 LRU 淘汰；
+- 统计新增 `prefetch_pages`、`prefetch_loads`、`prefetch_hits`、
+  `prefetch_skips`。
+
+### 3.8 匿名页清零
 
 `MAP_ANONYMOUS` 的页框来自空闲页分配器，可能残留上一个所有者的数据。
 `do_mmap` 现在在映射前清零，满足匿名映射的零填充语义。
 
-### 3.8 C 程序构建
+### 3.9 C 程序构建
 
 新增 `user/capps/`：
 
@@ -156,6 +180,7 @@ madvise(addr, len, MADV_DONTNEED)
 |---|---|
 | `hello.c` | 静态 musl 冒烟测试：时钟、堆、`stat`、`open/read`、匿名页清零 |
 | `madvise.c` | 文件映射 `MADV_DONTNEED`、页缓存计数变化与匿名映射 `EINVAL` |
+| `prefetch.c` | 文件映射 `MADV_WILLNEED`、预取统计与后续访问命中 |
 | `llama2/run.c` | 上游 llama2.c，提交 `350e04fe`，MIT |
 | `Makefile` | 交叉编译，`-static`，llama2 目标放宽 C23 之前的隐式声明 |
 
@@ -174,14 +199,20 @@ madvise(addr, len, MADV_DONTNEED)
 - 再次访问重新缺页并恢复同一数据，`pages` 回升；
 - 匿名映射 `MADV_DONTNEED` 返回 `EINVAL`；
 - `test-qemu.py madvise-dontneed` 场景通过；
+- 文件映射 `MADV_WILLNEED` 后 `prefetch_loads` 增加，`pages` 增加一页；
+- 预取后第一次访问命中，`hits` 增加且 `misses` 不变；
+- 匿名映射 `MADV_WILLNEED` 返回 0；
+- `test-qemu.py madvise-willneed` 场景通过；
 - 写入后重新读取的 `fat-write` 场景通过；
 - llama2.c 260K 模型生成连贯文本并正常退出。
 
 ## 5. 限制
 
 - 文件映射只支持只读 `MAP_PRIVATE`；`MAP_SHARED`、写入、COW 未实现。
-- `MADV_DONTNEED` 只支持 file-backed 只读映射；匿名映射、跨 region 和
-  `MADV_WILLNEED` 仍返回 `EINVAL`。
+- `MADV_DONTNEED` 只支持 file-backed 只读映射；匿名映射和跨 region 返回
+  `EINVAL`。
+- `MADV_WILLNEED` 是同步填充，且单次最多 1024 页；尚未后台化或 future 化。
+- `MADV_NORMAL/RANDOM/SEQUENTIAL` 目前只是接受并返回 0，还没有影响预读策略。
 - 页缓存没有 generation；写路径只失效未映射页，已映射页在只读阶段不会
   观察到写入。
 - 指令缺页仍按未处理异常 panic；只读数据映射不受影响。
@@ -193,8 +224,8 @@ madvise(addr, len, MADV_DONTNEED)
 
 ## 6. 下一步
 
-1. 实现 `madvise(MADV_WILLNEED)`，把 VFS 页缓存作为预取落点。
-2. 增加预取统计：预取页数、预取命中、在途页数。
+1. 把 `MADV_WILLNEED` 的同步填充改成后台任务，避免阻塞调用线程。
+2. 增加预取命中率和在途页数，接入用户态策略守护进程。
 3. 评估匿名映射 `DONTNEED`：逐页匿名 `VmArea` + 零页重填。
 4. 为写路径补 generation 和已映射页失效，再考虑脏页与写回。
 5. 在 K3 板端跑同一二进制，测量真实加载时间与吞吐。

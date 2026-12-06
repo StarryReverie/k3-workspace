@@ -1,7 +1,7 @@
 # VFS 文件页缓存重构规划
 
 日期：2026-12-06
-状态：P0–P3 已落地；P4 的 `MADV_DONTNEED` 已完成，`WILLNEED` 与事件环待做
+状态：P0–P3 已落地；P4 的 `MADV_DONTNEED` 与 `MADV_WILLNEED` 已完成，后台预取与事件环待做
 范围：把文件页缓存从 task 域收敛到 VFS 域，让 `read()`、mmap 与预取共用同一份
 4 KiB 页；`cache_blk` 退回元数据缓存；块层补多块读。可写映射、COW 与写回
 放在后续阶段
@@ -85,19 +85,24 @@ pub struct PageCacheStats {
     pub misses: u64,
     pub evictions: u64,
     pub invalidations: u64,
+    pub prefetch_pages: u64,
+    pub prefetch_loads: u64,
+    pub prefetch_hits: u64,
+    pub prefetch_skips: u64,
     pub resident_bytes: u64,
 }
 
 pub trait VfsDomain {
     fn get_page(&self, inode: InodeID, page_idx: u64) -> AlienResult<PageInfo>;
     fn put_page(&self, key: PageKey, page_idx: u64) -> AlienResult<()>;
+    fn invalidate(&self, inode: InodeID, offset: u64, len: usize) -> AlienResult<()>;
+    fn prefetch(&self, inode: InodeID, offset: u64, len: usize) -> AlienResult<usize>;
     fn page_cache_stats(&self) -> AlienResult<PageCacheStats>;
 }
 ```
 
 `PageInfo` 只携带物理地址、长度和缓存键，不携带指针；帧由 VFS 持有，task
-只做非 owning 映射。`prefetch` 与显式 `invalidate` 是 P4 的接口，当前由
-VFS 内部调用失效逻辑，尚未暴露到 trait。
+只做非 owning 映射。
 
 ### 3.2 文件抽象
 
@@ -218,7 +223,7 @@ sys_read
 
 ### madvise
 
-第一版实现文件映射的 `MADV_DONTNEED`：
+文件映射的 `MADV_DONTNEED`：
 
 ```text
 madvise(addr, len, MADV_DONTNEED)
@@ -230,23 +235,37 @@ madvise(addr, len, MADV_DONTNEED)
   → 映射区域保留，下次访问重新缺页
 ```
 
-- 只支持只读文件映射；
-- 匿名映射、跨 region、可写映射、`WILLNEED` 与其他 advice 显式返回
-  `EINVAL`，不静默成功；
-- 不需要全局 rmap：`DONTNEED` 只影响调用者自己的地址空间；
-- 匿名映射要等“逐页匿名 VmArea + 零页重填”单独实现。
-
-### prefetch（P4，尚未实现）
+`MADV_WILLNEED`：
 
 ```text
-prefetch(inode, offset, len, priority)
-  → 分配页，标 Loading
-  → 调用 read_page 填充
-  → 不建立用户映射
+madvise(addr, len, MADV_WILLNEED)
+  → 校验页对齐、范围在一个 MMapRegion 内
+  → file.prefetch(file_offset, len)
+       → 逐页 get_or_load + put_page
+       → 不建立用户映射
 ```
 
-`madvise(WILLNEED)` 将映射到 `prefetch`；`DONTNEED` 已按上面的 unmap +
-invalidate 路径实现。
+- `DONTNEED` 只支持只读文件映射；匿名映射、跨 region 返回 `EINVAL`；
+- `WILLNEED` 对匿名映射返回 0（没有后备文件，合法空操作）；
+- `NORMAL/RANDOM/SEQUENTIAL` 是纯提示，当前接受并返回 0；
+- 其他 advice 显式返回 `EINVAL`，不静默成功；
+- 不需要全局 rmap：`DONTNEED` 只影响调用者自己的地址空间；
+- `WILLNEED` 单次最多 1024 页，避免同步提示阻塞过久；
+- 匿名映射 `DONTNEED` 要等“逐页匿名 VmArea + 零页重填”单独实现。
+
+### prefetch
+
+```text
+prefetch(inode, offset, len)
+  → 逐页检查状态
+       Ready  → prefetch_hits
+       Loading/Failed → prefetch_skips
+       其他 → 调用 get_or_load 填充，记 prefetch_loads
+  → 不建立用户映射，不保留 map_refs
+```
+
+`prefetch` 仍同步执行；后续再改成后台任务或 future。`/proc/pagecache`
+增加 `prefetch_pages/prefetch_loads/prefetch_hits/prefetch_skips`。
 
 ## 6. 分阶段
 
@@ -257,7 +276,7 @@ invalidate 路径实现。
 | P1b | fatfs 覆盖 `read_page`；块层 uncached 填充 | 已完成 | mmap 页不再进入 `cache_blk` 数据 LRU |
 | P2 | `read()` 走页缓存；写路径失效 | 已完成（只读阶段） | read 与 mmap 看到同一份数据 |
 | P3 | 统计、淘汰、进程退出、域热替换屏障 | 统计与淘汰已完成；域替换屏障待做 | 反复 map/exit，缓存有界且可观测 |
-| P4 | `prefetch`、`madvise`、事件环 | `MADV_DONTNEED` 已完成；`WILLNEED`/事件环待做 | 命中率与加载时间可测 |
+| P4 | `prefetch`、`madvise`、事件环 | `DONTNEED`/`WILLNEED` 已完成；后台预取与事件环待做 | 命中率与加载时间可测 |
 
 实现提交：
 
@@ -267,7 +286,8 @@ invalidate 路径实现。
 - `95d8c60`：块层一次读整页；
 - `7a80a4c`：拒绝可写文件映射；
 - `00c8dbc`：页缓存统计与 `/proc/pagecache`；
-- 当前阶段：文件映射 `MADV_DONTNEED`。
+- `2c25008`：文件映射 `MADV_DONTNEED`；
+- 当前阶段：`MADV_WILLNEED` 与预取统计（分支 `madvise-willneed`，待确认后合并）。
 
 P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据缓存。
 
@@ -275,15 +295,15 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 
 | 文件 | 改动 |
 |---|---|
-| `domain-lib/interface/src/vfs.rs` | `PageKey`、`PageInfo`、`PageCacheStats`、`get_page/put_page/invalidate/page_cache_stats` |
+| `domain-lib/interface/src/vfs.rs` | `PageKey`、`PageInfo`、`PageCacheStats`、`get_page/put_page/invalidate/prefetch/page_cache_stats` |
 | `domain-lib/interface/src/task.rs` | `do_madvise` |
 | `domain-lib/interface/src/fs.rs` | `read_page/read_uncached/page_cacheable` 默认实现 |
 | `rvfs-ref/vfscore-ref` | `VfsFile::read_page/read_uncached/page_cacheable` 默认实现 |
 | `domains/common_lib/vfs_common/src/shim.rs` | `FsShimInode` 转发与 dentry 缓存 |
-| `domains/common/vfs/vfs/src/page_cache.rs` | 新页缓存与统计 |
+| `domains/common/vfs/vfs/src/page_cache.rs` | 新页缓存、预取与统计 |
 | `domains/common/vfs/vfs/src/lib.rs` | 实现新接口 |
 | `domains/common/task/task/src/syscall/mmap.rs` | `get_page`、`CachedPageRef`、`do_madvise` |
-| `domains/common/task/task/src/vfs_shim.rs` | 包装 `get_page/put_page/invalidate` |
+| `domains/common/task/task/src/vfs_shim.rs` | 包装 `get_page/put_page/invalidate/prefetch` |
 | `domains/common/task/task/src/page_cache.rs` | 删除 |
 | `domain-lib/interface/src/block.rs` | `read_blocks` |
 | `domains/drivers/cache_blk` | 4 KiB 条目、uncached 入口 |
@@ -291,9 +311,9 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | `domains/fs/procfs/procfs/src/pagecache.rs` | `/proc/pagecache` 统计文件 |
 | `domains/common/syscall/syscall/src/task/resource.rs` | `madvise` 转发 |
 | `user/capps/madvise.c` | `MADV_DONTNEED` 回归程序 |
+| `user/capps/prefetch.c` | `MADV_WILLNEED` 回归程序 |
 
-`vfs2` 先给默认实现返回 `ENOSYS`，避免破坏现有磁盘加载测试。`WILLNEED` 与
-`prefetch` 仍待实现。
+`vfs2` 先给默认实现返回 `ENOSYS`，避免破坏现有磁盘加载测试。
 
 ## 8. 风险
 
@@ -305,6 +325,7 @@ P0 和 P1 可以并行；P1b 完成后，`cache_blk` 才真正降级为元数据
 | 填充仍有一份拷贝 | 接受；`read_page` 只解决块缓存重复，不承诺零拷贝 |
 | 写一致性 | 写与 `truncate` 失效未映射页；`unlink` 待补 |
 | `DONTNEED` 范围 | 只支持 file-backed 只读映射；匿名、跨 region、其他 advice 返回 `EINVAL` |
+| `WILLNEED` 阻塞 | 同步填充，单次上限 1024 页；后续改后台任务或 future |
 | 预算与 OOM | 当前超预算且无可淘汰页时允许继续增长，后续再定 `ENOMEM` 策略 |
 | VFS 域堆 | 帧用 `FrameTracker`，不要塞进域堆 `DVec` |
 | `vfs2` | 默认 `ENOSYS`，后续按需补 |
