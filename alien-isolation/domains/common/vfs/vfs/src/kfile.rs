@@ -242,6 +242,33 @@ pub trait File: DowncastSync + Debug {
 
 impl_downcast!(sync  File);
 
+// FNV-1a over the filesystem domain name. Combined with the inode id inside
+// that domain this identifies the file across separate opens.
+fn page_key_from_parts(fs_domain_ident: &[u8], inode: InodeID) -> PageKey {
+    let mut fs = 0xcbf2_9ce4_8422_2325u64;
+    for byte in fs_domain_ident {
+        fs ^= *byte as u64;
+        fs = fs.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    PageKey { fs, inode }
+}
+
+/// Page-cache identity of a dentry that is not necessarily open.
+///
+/// `unlink` and `rename` use this to drop cached pages for a file that is about
+/// to disappear. Non-regular files have no page cache identity.
+pub fn page_cache_key_for_dentry(dentry: &Arc<dyn VfsDentry>) -> Option<PageKey> {
+    let inode = dentry.inode().ok()?;
+    if !inode.page_cacheable() || inode.inode_type() != VfsNodeType::File {
+        return None;
+    }
+    let shim = inode.downcast_arc::<FsShimInode>().ok()?;
+    Some(page_key_from_parts(
+        shim.fs_domain_ident().as_slice(),
+        shim.inode_id(),
+    ))
+}
+
 impl File for KernelFile {
     fn read(&self, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
         // The syscall path uses `vfs_read`, which takes the same gate. This
@@ -378,17 +405,10 @@ impl File for KernelFile {
             return None;
         }
         let meta = self.meta.lock();
-        // FNV-1a over the filesystem domain name. Combined with the inode id
-        // inside that domain this identifies the file across separate opens.
-        let mut fs = 0xcbf2_9ce4_8422_2325u64;
-        for byte in meta.fs_domain_ident.iter() {
-            fs ^= *byte as u64;
-            fs = fs.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        Some(PageKey {
-            fs,
-            inode: meta.real_inode_id,
-        })
+        Some(page_key_from_parts(
+            meta.fs_domain_ident.as_slice(),
+            meta.real_inode_id,
+        ))
     }
     fn readdir(&self, buf: &mut [u8]) -> AlienResult<usize> {
         let inode = self.inode();

@@ -42,7 +42,7 @@ use vfscore::{
 
 use crate::{
     epoll::EpollFile,
-    kfile::{File, KernelFile},
+    kfile::{page_cache_key_for_dentry, File, KernelFile},
     socket::SocketFile,
     tree::system_root_fs,
 };
@@ -430,7 +430,21 @@ impl VfsDomain for VfsDomainImpl {
         let old_path = VfsPath::new(system_root_fs(), old_dentry).join(old_path)?;
         let new_path = VfsPath::new(system_root_fs(), new_dentry).join(new_path)?;
         let context = syscontext_for_vfs(fs_info);
-        old_path.rename_to(context, new_path, VfsRenameFlag::from_bits_truncate(flag))?;
+        let rename_flag = VfsRenameFlag::from_bits_truncate(flag);
+        // A plain rename replaces an existing target. Exchange keeps both
+        // inodes alive, so only the replace case needs to drop old pages.
+        let replaced_key = if rename_flag.contains(VfsRenameFlag::RENAME_EXCHANGE) {
+            None
+        } else {
+            new_path
+                .exists()
+                .ok()
+                .and_then(|dentry| page_cache_key_for_dentry(&dentry))
+        };
+        old_path.rename_to(context, new_path, rename_flag)?;
+        if let Some(key) = replaced_key {
+            page_cache::invalidate_all(key);
+        }
         Ok(())
     }
 
@@ -446,10 +460,22 @@ impl VfsDomain for VfsDomainImpl {
         let path = core::str::from_utf8(&path.as_slice()[..path_len]).unwrap();
         let path = VfsPath::new(system_root_fs(), dentry).join(path)?;
         let flag = UnlinkatFlags::from_bits_truncate(flag as u32);
+        let removed_key = if flag.contains(UnlinkatFlags::AT_REMOVEDIR) {
+            None
+        } else {
+            path.exists()
+                .ok()
+                .and_then(|dentry| page_cache_key_for_dentry(&dentry))
+        };
         if flag.contains(UnlinkatFlags::AT_REMOVEDIR) {
             path.rmdir()?;
         } else {
             path.unlink()?;
+            // A new file can reuse the inode id after this unlink. Drop the
+            // old pages so the next open cannot see the previous contents.
+            if let Some(key) = removed_key {
+                page_cache::invalidate_all(key);
+            }
         }
         Ok(())
     }
