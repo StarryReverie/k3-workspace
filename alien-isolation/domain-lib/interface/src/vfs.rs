@@ -25,14 +25,23 @@ pub struct PageKey {
 
 /// A page frame returned by the VFS page cache.
 ///
-/// `pa` is a machine physical address. The page is owned by the VFS page
-/// cache; the caller only maps or copies it and must call `put_page` with
-/// `key` when the reference is released.
+/// `pa` is the machine physical address used to build a user PTE. `kva` is the
+/// same frame as seen from the kernel address space and is the address a
+/// domain may dereference directly. The two are equal while the kernel uses an
+/// identity map, but callers must not assume that.
+///
+/// The page is owned by the VFS page cache; the caller only maps or copies it
+/// and must call `put_page` with `key`, `page_idx` and `generation` when the
+/// reference is released. `generation` identifies this particular cached
+/// instance, so a write that retires a mapped page cannot be confused with a
+/// newer reload of the same file offset.
 #[derive(Clone, Copy, Debug)]
 pub struct PageInfo {
     pub pa: usize,
+    pub kva: usize,
     pub len: usize,
     pub key: PageKey,
+    pub generation: u64,
 }
 
 /// Counters exposed by the VFS page cache.
@@ -118,8 +127,26 @@ pub trait VfsDomain: Basic + DowncastSync {
     }
 
     /// Release one reference obtained from `get_page`.
-    fn put_page(&self, _key: PageKey, _page_idx: u64) -> AlienResult<()> {
+    ///
+    /// `generation` must be the value returned in the corresponding
+    /// [`PageInfo`]; a page that was invalidated and retired by a write keeps
+    /// its own generation until the last mapping releases it.
+    fn put_page(&self, _key: PageKey, _page_idx: u64, _generation: u64) -> AlienResult<()> {
         Err(AlienError::ENOSYS)
+    }
+
+    /// Check whether this domain can be replaced without losing live state.
+    ///
+    /// The VFS rejects the update while a file page is mapped, because the
+    /// frame is owned by the old domain and would be freed under the mapping.
+    /// A domain without a page cache can keep the default `Ok(())`.
+    fn prepare_replace(&self) -> AlienResult<()> {
+        Ok(())
+    }
+
+    /// Undo [`prepare_replace`] if the caller aborts the update.
+    fn cancel_replace(&self) -> AlienResult<()> {
+        Ok(())
     }
 
     /// Drop unmapped pages of `inode` in `[offset, offset + len)`.

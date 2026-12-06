@@ -92,6 +92,15 @@ SCENARIOS = {
             ),
         ),
     ),
+    # A write retires a mapped page: the mapping keeps its private copy, a
+    # later read sees the new contents. Shared mappings and MAP_FIXED over an
+    # existing mapping are rejected with EINVAL.
+    "pagecache-gen": Scenario(
+        "pagecache-gen",
+        2,
+        marker="M8B_GEN_OK",
+        commands=(("/tests/pagecache", r"(?m)^C_PAGECACHE_DONE rc=0\s*$"),),
+    ),
     # File-backed DONTNEED unmaps pages and invalidates the page cache;
     # anonymous DONTNEED must fail until the zero-fill refault path exists.
     "madvise-dontneed": Scenario(
@@ -158,6 +167,7 @@ ALIASES = {
         "smp-4",
         "smp-8",
         "pagecache",
+        "pagecache-gen",
         "madvise-dontneed",
         "madvise-willneed",
         "disk-load",

@@ -10,9 +10,20 @@
 //! until the loader publishes `Ready` or `Failed`. Mapped pages are pinned
 //! (`map_refs > 0`) and are never evicted; unmapped pages are evicted in
 //! least-recently-used order once the cache exceeds its budget.
+//!
+//! A write cannot free a frame that a task has mapped. Instead, the mapped
+//! entry is *retired*: it leaves the keyed map (so later reads load the new
+//! file contents) but keeps its frame in a side table until the last mapping
+//! calls `put` with the matching generation.
 
-use alloc::{collections::BTreeMap, vec::Vec};
-use core::cmp::min;
+use alloc::{
+    collections::BTreeMap,
+    vec::Vec,
+};
+use core::{
+    cmp::min,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use basic::{
     config::FRAME_SIZE, sync::Mutex, vm::frame::FrameTracker, AlienError, AlienResult,
@@ -49,11 +60,19 @@ struct CachedPage {
     /// Set when an invalidation hits a page that is still loading. The loader
     /// discards the result instead of publishing stale data.
     invalidated: bool,
+    /// Identifies this cached instance. A retired page keeps its generation so
+    /// an old mapping's `put` cannot touch a newer page for the same offset.
+    generation: u64,
 }
 
 struct PageCache {
     pages: BTreeMap<(PageKey, u64), CachedPage>,
+    /// Pages removed from `pages` by a write while they were still mapped.
+    /// Keyed by `(file, page, generation)`; they are freed when the last
+    /// mapping releases its reference.
+    retired: BTreeMap<(PageKey, u64, u64), CachedPage>,
     clock: u64,
+    next_generation: u64,
     hits: u64,
     misses: u64,
     evictions: u64,
@@ -67,7 +86,9 @@ struct PageCache {
 static PAGE_CACHE: Lazy<Mutex<PageCache>> = Lazy::new(|| {
     Mutex::new(PageCache {
         pages: BTreeMap::new(),
+        retired: BTreeMap::new(),
         clock: 0,
+        next_generation: 1,
         hits: 0,
         misses: 0,
         evictions: 0,
@@ -79,30 +100,43 @@ static PAGE_CACHE: Lazy<Mutex<PageCache>> = Lazy::new(|| {
     })
 });
 
-/// Return the physical address of `page_idx`, loading it if necessary.
+/// Set while the domain is being replaced. New page lookups fail instead of
+/// pinning a frame that the old domain is about to free.
+static REPLACING: AtomicBool = AtomicBool::new(false);
+
+/// Return the kernel virtual address of `page_idx` and its generation,
+/// loading it if necessary.
 ///
-/// The returned page is pinned; the caller must call [`put`] when it releases
-/// its reference. The cache keeps the owning `FrameTracker`.
-pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<usize> {
+/// The returned page is pinned; the caller must call [`put`] with `key`,
+/// `page_idx` and the returned generation when it releases its reference. The
+/// cache keeps the owning `FrameTracker`.
+pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<(usize, u64)> {
     loop {
         let mut cache = PAGE_CACHE.lock();
+        // Re-check under the cache lock: `prepare_replace` sets the flag while
+        // holding the same lock, so a lookup either observes the flag or has
+        // already pinned a page that `prepare_replace` will see.
+        if REPLACING.load(Ordering::SeqCst) {
+            return Err(AlienError::EBUSY);
+        }
         cache.clock += 1;
         let now = cache.clock;
 
         let state = cache.pages.get(&(key, page_idx)).map(|page| page.state);
         match state {
             Some(PageState::Ready) => {
-                let page = cache.pages.get_mut(&(key, page_idx)).unwrap();
+                let page = cache.pages.get_mut(&(key, page_idx)).ok_or(AlienError::EIO)?;
                 page.map_refs += 1;
                 page.last_used = now;
-                let pa = page
+                let kva = page
                     .frame
                     .as_ref()
                     .ok_or(AlienError::EIO)?
-                    .start_phy_addr()
+                    .start_virt_addr()
                     .as_usize();
+                let generation = page.generation;
                 cache.hits += 1;
-                return Ok(pa);
+                return Ok((kva, generation));
             }
             Some(PageState::Failed) => {
                 // A failed load is retried by the next caller instead of
@@ -114,7 +148,7 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
                 // Another task is filling this page. Sleep until it finishes
                 // and then re-check the state.
                 let tid = basic::current_tid()?.ok_or(AlienError::EINVAL)?;
-                let page = cache.pages.get_mut(&(key, page_idx)).unwrap();
+                let page = cache.pages.get_mut(&(key, page_idx)).ok_or(AlienError::EIO)?;
                 page.waiters.push(tid);
                 drop(cache);
                 basic::wait_now()?;
@@ -122,6 +156,8 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
             None => {
                 evict_one(&mut cache);
                 cache.misses += 1;
+                let generation = cache.next_generation;
+                cache.next_generation = cache.next_generation.wrapping_add(1).max(1);
                 cache.pages.insert(
                     (key, page_idx),
                     CachedPage {
@@ -131,6 +167,7 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
                         map_refs: 0,
                         last_used: now,
                         invalidated: false,
+                        generation,
                     },
                 );
                 drop(cache);
@@ -156,7 +193,7 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
                             wake_all(&waiters);
                             continue;
                         }
-                        let pa = frame.start_phy_addr().as_usize();
+                        let kva = frame.start_virt_addr().as_usize();
                         page.frame = Some(frame);
                         page.state = PageState::Ready;
                         page.map_refs = 1;
@@ -164,7 +201,7 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
                         let waiters = core::mem::take(&mut page.waiters);
                         drop(cache);
                         wake_all(&waiters);
-                        return Ok(pa);
+                        return Ok((kva, generation));
                     }
                     Err(err) => {
                         page.state = PageState::Failed;
@@ -180,18 +217,32 @@ pub fn get_or_load(key: PageKey, page_idx: u64, file: &dyn File) -> AlienResult<
 }
 
 /// Release one reference obtained from [`get_or_load`].
-pub fn put(key: PageKey, page_idx: u64) {
+///
+/// A retired page is freed once its last mapping goes away. A stale
+/// generation is ignored, which keeps an old mapping from decrementing a newer
+/// page that reused the same file offset.
+pub fn put(key: PageKey, page_idx: u64, generation: u64) {
     let mut cache = PAGE_CACHE.lock();
     if let Some(page) = cache.pages.get_mut(&(key, page_idx)) {
+        if page.generation == generation {
+            page.map_refs = page.map_refs.saturating_sub(1);
+            return;
+        }
+    }
+    let retired_key = (key, page_idx, generation);
+    if let Some(page) = cache.retired.get_mut(&retired_key) {
         page.map_refs = page.map_refs.saturating_sub(1);
+        if page.map_refs == 0 {
+            cache.retired.remove(&retired_key);
+        }
     }
 }
 
-/// Drop cached pages in `[offset, offset + len)` that nobody maps.
+/// Drop cached pages in `[offset, offset + len)`.
 ///
-/// Mapped pages are left in place: phase one only supports read-only mmap, so
-/// a write cannot change data that a mapping observes. When writable mappings
-/// land, this must invalidate mapped pages through their `generation`.
+/// Unmapped pages are removed immediately. A mapped page is retired: it leaves
+/// the keyed map so later reads see the new file contents, while its frame
+/// stays alive until the last mapping releases it.
 pub fn invalidate(key: PageKey, offset: u64, len: usize) {
     if len == 0 {
         return;
@@ -200,40 +251,62 @@ pub fn invalidate(key: PageKey, offset: u64, len: usize) {
     let start = offset / page_size;
     let end = (offset.saturating_add(len as u64).saturating_add(page_size - 1)) / page_size;
     let mut cache = PAGE_CACHE.lock();
+    let targets: Vec<_> = cache
+        .pages
+        .keys()
+        .filter(|(k, idx)| *k == key && *idx >= start && *idx < end)
+        .cloned()
+        .collect();
     let mut invalidated = 0;
-    cache.pages.retain(|(k, idx), page| {
-        if !(*k == key && *idx >= start && *idx < end) || page.map_refs > 0 {
-            return true;
-        }
+    for target in targets {
+        let Some(page) = cache.pages.get_mut(&target) else {
+            continue;
+        };
         if page.state == PageState::Loading {
             // A loader is in flight. Mark it so the result is discarded, and
             // keep the entry (and its waiters) alive.
             page.invalidated = true;
             invalidated += 1;
-            return true;
+            continue;
+        }
+        if page.map_refs > 0 {
+            let page = cache.pages.remove(&target).expect("page just inspected");
+            cache.retired.insert((target.0, target.1, page.generation), page);
+        } else {
+            cache.pages.remove(&target);
         }
         invalidated += 1;
-        false
-    });
+    }
     cache.invalidations += invalidated;
 }
 
-/// Drop every unmapped page of `key`.
+/// Drop every page of `key`, retiring the ones a task still maps.
 pub fn invalidate_all(key: PageKey) {
     let mut cache = PAGE_CACHE.lock();
+    let targets: Vec<_> = cache
+        .pages
+        .keys()
+        .filter(|(k, _)| *k == key)
+        .cloned()
+        .collect();
     let mut invalidated = 0;
-    cache.pages.retain(|(k, _), page| {
-        if *k != key || page.map_refs > 0 {
-            return true;
-        }
+    for target in targets {
+        let Some(page) = cache.pages.get_mut(&target) else {
+            continue;
+        };
         if page.state == PageState::Loading {
             page.invalidated = true;
             invalidated += 1;
-            return true;
+            continue;
+        }
+        if page.map_refs > 0 {
+            let page = cache.pages.remove(&target).expect("page just inspected");
+            cache.retired.insert((target.0, target.1, page.generation), page);
+        } else {
+            cache.pages.remove(&target);
         }
         invalidated += 1;
-        false
-    });
+    }
     cache.invalidations += invalidated;
 }
 
@@ -266,6 +339,9 @@ pub fn prefetch(
     for page_idx in start..end {
         let load = {
             let mut cache = PAGE_CACHE.lock();
+            if REPLACING.load(Ordering::SeqCst) {
+                return Err(AlienError::EBUSY);
+            }
             cache.clock += 1;
             let now = cache.clock;
             cache.prefetch_pages += 1;
@@ -289,8 +365,8 @@ pub fn prefetch(
             continue;
         }
         match get_or_load(key, page_idx, file) {
-            Ok(_) => {
-                put(key, page_idx);
+            Ok((_, generation)) => {
+                put(key, page_idx, generation);
                 loaded += 1;
                 PAGE_CACHE.lock().prefetch_loads += 1;
             }
@@ -305,10 +381,11 @@ pub fn prefetch(
 /// Snapshot of the cache counters.
 pub fn stats() -> PageCacheStats {
     let cache = PAGE_CACHE.lock();
-    let pages = cache.pages.len() as u64;
+    let pages = (cache.pages.len() + cache.retired.len()) as u64;
     let mapped = cache
         .pages
         .values()
+        .chain(cache.retired.values())
         .filter(|page| page.map_refs > 0)
         .count() as u64;
     let loading = cache
@@ -319,6 +396,7 @@ pub fn stats() -> PageCacheStats {
     let resident = cache
         .pages
         .values()
+        .chain(cache.retired.values())
         .filter(|page| page.frame.is_some())
         .count() as u64;
     PageCacheStats {
@@ -335,6 +413,35 @@ pub fn stats() -> PageCacheStats {
         prefetch_skips: cache.prefetch_skips,
         resident_bytes: resident.saturating_mul(FRAME_SIZE as u64),
     }
+}
+
+/// Refuse a domain replacement while a frame is mapped or still loading.
+///
+/// The caller (the kernel) is about to free every frame owned by this domain.
+/// Setting `REPLACING` first and checking under the cache lock closes the race
+/// with a lookup that has not pinned its page yet.
+pub fn prepare_replace() -> AlienResult<()> {
+    let mut cache = PAGE_CACHE.lock();
+    let busy = cache
+        .pages
+        .values()
+        .chain(cache.retired.values())
+        .any(|page| page.map_refs > 0)
+        || cache
+            .pages
+            .values()
+            .any(|page| page.state == PageState::Loading);
+    if busy {
+        drop(cache);
+        return Err(AlienError::EBUSY);
+    }
+    REPLACING.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Allow page lookups again after an aborted replacement.
+pub fn cancel_replace() {
+    REPLACING.store(false, Ordering::SeqCst);
 }
 
 fn load_page(page_idx: u64, file: &dyn File) -> AlienResult<FrameTracker> {

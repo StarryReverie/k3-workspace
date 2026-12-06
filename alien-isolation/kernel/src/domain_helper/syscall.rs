@@ -229,7 +229,15 @@ impl CoreFunction for DomainSyscall {
                 .ok_or(AlienError::EINVAL)?;
                 let vfs_proxy = vfs.downcast_arc::<VfsDomainProxy>().unwrap();
                 let domain_info = DomainFileInfo::from(loader.domain_file_info());
-                vfs_proxy.replace(new_domain, loader)?;
+                // The page cache owns frames that tasks may have mapped. Do
+                // not free the old domain while a frame is mapped or still
+                // loading; the VFS sets a barrier so no new page can be
+                // pinned between this check and the swap.
+                vfs_proxy.prepare_replace()?;
+                if let Err(err) = vfs_proxy.replace(new_domain, loader) {
+                    let _ = vfs_proxy.cancel_replace();
+                    return Err(err);
+                }
                 println!(
                     "Try to replace vfs domain {} with {} ok",
                     old_domain_name, new_domain_name

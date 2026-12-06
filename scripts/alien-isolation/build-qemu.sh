@@ -81,7 +81,7 @@ done
 USER_APPS="dvfs dlog dtest dtask dnet"
 USER_BINARIES="$ALIEN_DIR/target/riscv64gc-unknown-none-elf/release"
 # Static musl C programs: the LLM runtime and its smoke tests.
-C_APPS="hello llama2 madvise prefetch"
+C_APPS="hello llama2 madvise pagecache prefetch"
 C_APP_DIR="$ALIEN_DIR/user/capps"
 C_MODEL_DIR=${C_MODEL_DIR:-$C_APP_DIR/models}
 
