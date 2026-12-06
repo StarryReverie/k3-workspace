@@ -146,6 +146,11 @@ impl<R: VfsRawMutex + 'static> FatFsSuperBlock<R> {
             |x| Ok(x.clone()),
         )
     }
+
+    /// The block device backing this filesystem.
+    pub fn device_file(&self) -> Arc<dyn VfsInode> {
+        self.fat_dev.device_file.clone()
+    }
 }
 
 impl<R: VfsRawMutex + 'static> VfsSuperBlock for FatFsSuperBlock<R> {

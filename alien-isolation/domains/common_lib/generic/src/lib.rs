@@ -320,6 +320,28 @@ impl FsDomain for GenericFsDomain {
         Ok((buf, r))
     }
 
+    fn read_page(
+        &self,
+        inode: InodeID,
+        offset: u64,
+        buf: DVec<u8>,
+    ) -> AlienResult<(DVec<u8>, usize)> {
+        let inode = self.dentry_map.lock().index(&inode).inode()?;
+        let (buf, r) = inode.read_page(offset, buf)?;
+        Ok((buf, r))
+    }
+
+    fn read_uncached(
+        &self,
+        inode: InodeID,
+        offset: u64,
+        buf: DVec<u8>,
+    ) -> AlienResult<(DVec<u8>, usize)> {
+        let inode = self.dentry_map.lock().index(&inode).inode()?;
+        let (buf, r) = inode.read_uncached(offset, buf)?;
+        Ok((buf, r))
+    }
+
     fn write_at(&self, inode: InodeID, offset: u64, buf: &DVec<u8>) -> AlienResult<usize> {
         let inode = self.dentry_map.lock().index(&inode).inode()?;
         let w = inode.write_at(offset, buf)?;

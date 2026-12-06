@@ -326,6 +326,14 @@ impl VfsFile for FsShimInode {
         let (shared_buf, len) = self.fs_domain.read_at(self.ino, offset, buf)?;
         Ok((shared_buf, len))
     }
+    fn read_page(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
+        let (shared_buf, len) = self.fs_domain.read_page(self.ino, offset, buf)?;
+        Ok((shared_buf, len))
+    }
+    fn read_uncached(&self, offset: u64, buf: DVec<u8>) -> VfsResult<(DVec<u8>, usize)> {
+        let (shared_buf, len) = self.fs_domain.read_uncached(self.ino, offset, buf)?;
+        Ok((shared_buf, len))
+    }
     fn write_at(&self, offset: u64, buf: &DVec<u8>) -> VfsResult<usize> {
         let len = self.fs_domain.write_at(self.ino, offset, buf)?;
         Ok(len)

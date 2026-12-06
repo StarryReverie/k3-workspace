@@ -90,6 +90,9 @@ pub trait File: DowncastSync + Debug {
     fn read_at(&self, _offset: u64, _buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
         Err(LinuxErrno::ENOSYS)
     }
+    fn read_page(&self, offset: u64, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
+        self.read_at(offset, buf)
+    }
     fn write_at(&self, _offset: u64, _buf: &DVec<u8>) -> AlienResult<usize> {
         Err(LinuxErrno::ENOSYS)
     }
@@ -157,6 +160,18 @@ impl File for KernelFile {
         Ok(res)
     }
 
+    fn read_page(&self, offset: u64, buf: DVec<u8>) -> AlienResult<(DVec<u8>, usize)> {
+        if buf.is_empty() {
+            return Ok((buf, 0));
+        }
+        let open_flag = self.meta.lock().open_flag;
+        if !open_flag.contains(OpenFlags::O_RDONLY) && !open_flag.contains(OpenFlags::O_RDWR) {
+            return Err(LinuxErrno::EPERM);
+        }
+        let inode = self.dentry.inode()?;
+        let res = inode.read_page(offset, buf)?;
+        Ok(res)
+    }
 
     fn write_at(&self, offset: u64, buf: &DVec<u8>) -> AlienResult<usize> {
         if buf.is_empty() {

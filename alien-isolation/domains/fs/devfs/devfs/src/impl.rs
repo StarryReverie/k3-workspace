@@ -105,6 +105,24 @@ impl FsDomain for DevFsDomainImpl {
         self.generic_fs.read_at(inode, offset, buf)
     }
 
+    fn read_page(
+        &self,
+        inode: InodeID,
+        offset: u64,
+        buf: DVec<u8>,
+    ) -> AlienResult<(DVec<u8>, usize)> {
+        self.generic_fs.read_page(inode, offset, buf)
+    }
+
+    fn read_uncached(
+        &self,
+        inode: InodeID,
+        offset: u64,
+        buf: DVec<u8>,
+    ) -> AlienResult<(DVec<u8>, usize)> {
+        self.generic_fs.read_uncached(inode, offset, buf)
+    }
+
     fn write_at(&self, inode: InodeID, offset: u64, buf: &DVec<u8>) -> AlienResult<usize> {
         self.generic_fs.write_at(inode, offset, buf)
     }

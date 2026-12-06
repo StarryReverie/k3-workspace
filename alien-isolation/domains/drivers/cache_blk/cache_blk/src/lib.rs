@@ -112,14 +112,8 @@ impl GenericBlockDevice {
         Ok(())
     }
 
-    fn check(&self, page_id: usize) -> AlienResult<()> {
-        let mut cache_lock = self.cache.lock();
-        if cache_lock.contains(&page_id) {
-            return Ok(());
-        }
-
+    fn read_page_raw(&self, page_id: usize) -> AlienResult<PageCache> {
         let device = self.blk.get_must();
-        // todo!(change interface)
         let start_block = page_id * FRAME_SIZE / 512;
         let end_block = start_block + FRAME_SIZE / 512;
         let mut cache = Vec::with_capacity(end_block - start_block);
@@ -128,6 +122,16 @@ impl GenericBlockDevice {
             let cache_slice = device.read_block(i as u32, cache_slice)?;
             cache.push(cache_slice);
         }
+        Ok(PageCache(cache))
+    }
+
+    fn check(&self, page_id: usize) -> AlienResult<()> {
+        let mut cache_lock = self.cache.lock();
+        if cache_lock.contains(&page_id) {
+            return Ok(());
+        }
+
+        let cache = self.read_page_raw(page_id)?;
 
         if cache_lock.len() == cache_lock.cap().get() {
             if let Some((victim, _)) = cache_lock.peek_lru() {
@@ -143,7 +147,7 @@ impl GenericBlockDevice {
             }
         }
 
-        cache_lock.push(page_id, PageCache(cache));
+        cache_lock.push(page_id, cache);
         Ok(())
     }
 }
@@ -192,6 +196,45 @@ impl CacheBlkDeviceDomain for GenericBlockDevice {
             cache.copy_to(offset, &mut buf.as_mut_slice()[count..count + copy_len]);
             count += copy_len;
             offset = 0;
+            page_id += 1;
+        }
+        Ok(buf)
+    }
+
+    fn read_uncached(&self, offset: u64, mut buf: DVec<u8>) -> AlienResult<DVec<u8>> {
+        let mut page_id = offset as usize / FRAME_SIZE;
+        let mut page_offset = offset as usize % FRAME_SIZE;
+        let len = buf.len();
+        let mut count = 0;
+        while count < len {
+            let copy_len = min(FRAME_SIZE - page_offset, len - count);
+
+            // Serve from the block cache when the page is already there so a
+            // dirty page is never bypassed. On a miss, read directly from the
+            // device and do not insert: the caller (the VFS file page cache)
+            // keeps the only copy of file data.
+            let hit = {
+                let mut cache = self.cache.lock();
+                if let Some(page) = cache.get(&page_id) {
+                    page.copy_to(
+                        page_offset,
+                        &mut buf.as_mut_slice()[count..count + copy_len],
+                    );
+                    true
+                } else {
+                    false
+                }
+            };
+            if !hit {
+                let page = self.read_page_raw(page_id)?;
+                page.copy_to(
+                    page_offset,
+                    &mut buf.as_mut_slice()[count..count + copy_len],
+                );
+            }
+
+            count += copy_len;
+            page_offset = 0;
             page_id += 1;
         }
         Ok(buf)

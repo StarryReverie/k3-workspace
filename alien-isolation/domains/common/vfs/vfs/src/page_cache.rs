@@ -169,7 +169,7 @@ fn load_page(page_idx: u64, file: &dyn File) -> AlienResult<FrameTracker> {
         .checked_mul(FRAME_SIZE as u64)
         .ok_or(AlienError::EINVAL)?;
     let buf = DVec::<u8>::new_uninit(FRAME_SIZE);
-    let (buf, n) = file.read_at(offset, buf)?;
+    let (buf, n) = file.read_page(offset, buf)?;
     let n = min(n, FRAME_SIZE);
 
     let frame = FrameTracker::new(1);

@@ -42,6 +42,26 @@ pub trait FsDomain: Basic + DowncastSync {
     // file operations
     fn read_at(&self, inode: InodeID, offset: u64, buf: DVec<u8>)
         -> AlienResult<(DVec<u8>, usize)>;
+    /// Read one page for the VFS page cache. Filesystems may override this to
+    /// fill a page without going through their normal buffered path.
+    fn read_page(
+        &self,
+        inode: InodeID,
+        offset: u64,
+        buf: DVec<u8>,
+    ) -> AlienResult<(DVec<u8>, usize)> {
+        self.read_at(inode, offset, buf)
+    }
+    /// Read without populating the block cache. Used by filesystems that own
+    /// the file page cache.
+    fn read_uncached(
+        &self,
+        inode: InodeID,
+        offset: u64,
+        buf: DVec<u8>,
+    ) -> AlienResult<(DVec<u8>, usize)> {
+        self.read_at(inode, offset, buf)
+    }
     fn write_at(&self, inode: InodeID, offset: u64, buf: &DVec<u8>) -> AlienResult<usize>;
     fn readdir(
         &self,
