@@ -25,7 +25,7 @@ DTB 报告 16 个 hart，内核只使用前 N 个。
 ```bash
 nix develop
 
-./scripts/alien-isolation/build-k3.sh --smp 8
+./alien-isolation/scripts/build-k3.sh --smp 8
 ./scripts/alien/boot-k3-board.py \
   --image alien-isolation/build/k3/smp-8/alien-k3-diag.itb \
   --marker K3_BOOT_OK \

@@ -137,13 +137,13 @@ initramfs 通过内核特性 `k3-initrd` 嵌入内核 `.rodata`。U-Boot 控制�
 nix develop
 
 # 构建完整 shell 镜像
-./scripts/alien-isolation/build-k3.sh --mode shell --smp 8
+./alien-isolation/scripts/build-k3.sh --mode shell --smp 8
 
 # QEMU 高地址运行
-./scripts/alien-isolation/run-k3-shell-qemu.sh --smp 8
+./alien-isolation/scripts/run-k3-shell-qemu.sh --smp 8
 
 # 自动测试
-./scripts/alien-isolation/test-k3-shell.py --build all
+./alien-isolation/scripts/test-k3-shell.py --build all
 ```
 
 产物位于 `alien-isolation/build/k3-shell/smp-N/`：

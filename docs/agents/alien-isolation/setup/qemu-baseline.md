@@ -24,7 +24,7 @@ kernel + 26 个 init 域 + initramfs + FAT 磁盘
 
 ```bash
 nix develop
-./scripts/alien-isolation/build-qemu.sh
+./alien-isolation/scripts/build-qemu.sh
 ```
 
 脚本执行：
@@ -54,7 +54,7 @@ M1 起构建按核数分目录，默认 `SMP=2`。内核同时复制到该目录
 ## 运行
 
 ```bash
-./scripts/alien-isolation/run-qemu.sh
+./alien-isolation/scripts/run-qemu.sh
 ```
 
 默认参数：
@@ -73,7 +73,7 @@ virtio-net-device   hostfwd tcp:55555 / udp:5555
 冒烟测试：
 
 ```bash
-./scripts/alien-isolation/test-qemu.py --no-build
+./alien-isolation/scripts/test-qemu.py --no-build
 ```
 
 结果：

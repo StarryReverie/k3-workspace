@@ -151,7 +151,7 @@ PAR_DONE harts=8 reps=8192 us=156063 macs_s=880663280034 bad=0 ok=1
 
 ```bash
 nix develop
-./scripts/alien-isolation/test-k3-board.py --build ime-par
+./alien-isolation/scripts/test-k3-board.py --build ime-par
 Alien:/# ai /tests/imepar
 ```
 

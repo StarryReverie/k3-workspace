@@ -35,7 +35,7 @@ RVV 或矩阵代码。
 | `base/platform/src/common_riscv/vector.rs` | 新增 `read_vlenb`，临时打开 `sstatus.VS` 后读取 `vlenb` |
 | `base/platform/src/lib.rs` | 初始化 CPU topology，维护在线掩码；K3 上 `hart_start` 失败不再直接 panic |
 | `kernel/src/main.rs` | 诊断路径打印 hart、核类和 `vlenb`，等待所有 hart 后输出 `K3_SMP_READY` |
-| `scripts/alien-isolation/test-k3-board.py` | 新增 `ai-16` 场景 |
+| `alien-isolation/scripts/test-k3-board.py` | 新增 `ai-16` 场景 |
 
 核类识别顺序：
 
@@ -58,8 +58,8 @@ riscv,isa = "rv64imafdcv";
 
 ```bash
 nix develop
-K3_SMP=16 ./scripts/alien-isolation/build-k3.sh --mode diag --smp 16
-./scripts/alien-isolation/test-k3-board.py --build --attempts 3 ai-16
+K3_SMP=16 ./alien-isolation/scripts/build-k3.sh --mode diag --smp 16
+./alien-isolation/scripts/test-k3-board.py --build --attempts 3 ai-16
 ```
 
 串口关键输出：
@@ -150,7 +150,7 @@ logs/tests/20261130-234534-alien-isolation-ai-16-boot-a1.log
 | `user/userlib/src/process.rs` | `set_affinity` / `get_affinity` / `getcpu` |
 | `user/apps/ai` | 绑定 A100 后 `exec` 目标 |
 | `user/apps/whereami` | 打印 CPU 与掩码 |
-| `scripts/alien-isolation/build-k3.sh` | 构建并打包 `ai`、`whereami` |
+| `alien-isolation/scripts/build-k3.sh` | 构建并打包 `ai`、`whereami` |
 
 ## 6. M7-1 板端结果
 
@@ -158,8 +158,8 @@ logs/tests/20261130-234534-alien-isolation-ai-16-boot-a1.log
 
 ```bash
 nix develop
-./scripts/alien-isolation/build-k3.sh --mode shell --smp 16
-./scripts/alien-isolation/test-k3-board.py --no-build --attempts 3 ai-bind
+./alien-isolation/scripts/build-k3.sh --mode shell --smp 16
+./alien-isolation/scripts/test-k3-board.py --no-build --attempts 3 ai-bind
 ```
 
 串口输出：

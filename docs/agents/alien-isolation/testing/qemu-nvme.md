@@ -23,15 +23,15 @@
 ## 命令
 
 ```bash
-./scripts/alien-isolation/test-k3-shell.py --build all
-./scripts/alien-isolation/test-k3-shell.py --no-build k3-nvme-2
+./alien-isolation/scripts/test-k3-shell.py --build all
+./alien-isolation/scripts/test-k3-shell.py --no-build k3-nvme-2
 ```
 
 手工构建与运行：
 
 ```bash
-./scripts/alien-isolation/build-k3.sh --mode shell --smp 2 --disk
-./scripts/alien-isolation/run-k3-shell-qemu.sh --smp 2 --nvme
+./alien-isolation/scripts/build-k3.sh --mode shell --smp 2 --disk
+./alien-isolation/scripts/run-k3-shell-qemu.sh --smp 2 --nvme
 ```
 
 `--disk` 生成 72 MiB FAT32 镜像 `nvme.img` 与 `HELLO.TXT`；`--nvme` 以
@@ -91,7 +91,7 @@ NVMe 场景在 QEMU 上连续运行 20 次：
 
 ## 非 K3 基线
 
-`./scripts/alien-isolation/test-qemu.py --build all`：
+`./alien-isolation/scripts/test-qemu.py --build all`：
 
 ```text
 PASS smp-1

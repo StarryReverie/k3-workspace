@@ -46,7 +46,7 @@ fn sys_backtrace(&self, domain_id: u64) {
 普通镜像不启用注入。测试镜像单独构建：
 
 ```bash
-./scripts/alien-isolation/build-qemu.sh \
+./alien-isolation/scripts/build-qemu.sh \
     --smp 2 --log WARN \
     --out alien-isolation/build/crash-smp-2 \
     --crash
@@ -64,7 +64,7 @@ crash = ["virtio_mmio_block/crash"]
 
 ## 3. 场景
 
-测试入口为 `scripts/alien-isolation/test-qemu.py`。
+测试入口为 `alien-isolation/scripts/test-qemu.py`。
 
 | 场景 | 核数 | 验证内容 |
 |---|---|---|
@@ -72,7 +72,7 @@ crash = ["virtio_mmio_block/crash"]
 | `block-swap` | 2 | 不支持的替换被拒绝；`shadow_blk-1` 换成 `sshadow_blk`；FAT 仍可读 |
 
 ```bash
-./scripts/alien-isolation/test-qemu.py --build blk-crash block-swap
+./alien-isolation/scripts/test-qemu.py --build blk-crash block-swap
 ```
 
 `all` 已包含这两个场景。

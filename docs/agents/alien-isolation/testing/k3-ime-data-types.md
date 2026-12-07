@@ -143,7 +143,7 @@ IME_DONE cpu=8 vlenb=128 ok=1
 
 ```bash
 nix develop
-./scripts/alien-isolation/test-k3-board.py --build ime-types
+./alien-isolation/scripts/test-k3-board.py --build ime-types
 Alien:/# ai /tests/imetypes
 ```
 

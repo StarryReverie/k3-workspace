@@ -68,7 +68,7 @@ Port0 使用 `pcie-phy0/1`（phy-id 0、1，各 2 lane）。
 `kernel/src/bus/pci/probe.rs`：
 
 ```bash
-K3_PCIE_PROBE=1 ./scripts/alien-isolation/build-k3.sh \
+K3_PCIE_PROBE=1 ./alien-isolation/scripts/build-k3.sh \
     --mode diag --smp 1 --out alien-isolation/build/k3-probe/smp-1
 ```
 

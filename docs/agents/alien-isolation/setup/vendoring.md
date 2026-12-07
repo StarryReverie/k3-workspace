@@ -88,4 +88,4 @@ domain-lib 三个源码仓库”的约定一致。
 
 上游 `Makefile` 保留作参考，但其 `sdcard` 目标依赖 `sudo mount`，`initrd`
 目标依赖交互式 BusyBox 配置。K3 工作流不直接使用该 Makefile，而是在
-`scripts/alien-isolation/` 下提供非交互构建脚本。
+`alien-isolation/scripts/` 下提供非交互构建脚本。
