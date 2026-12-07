@@ -134,7 +134,7 @@ Device tree not found or missing FDT support
 ### ERROR ### Please RESET the board ###
 ```
 
-自动化脚本见 `scripts/alien/boot-k3-board.py`。
+自动化脚本见 `alien-isolation/scripts/test-k3-board.py`。
 
 ## 6. 判断启动进度
 

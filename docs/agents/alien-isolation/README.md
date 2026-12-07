@@ -1,7 +1,7 @@
 # AlienOS isolation on K3
 
 本目录记录 AlienOS `isolation` 分支的源码导入、构建基线与 K3 隔离域移植。
-旧的 `alien/` 目录继续保留，作为宏内核版本的参考，不与本目录的结论混用。
+旧的 `alien/` 宏内核目录与旧记录已删除，历史结论以本目录和比赛仓库为准。
 
 ## 当前状态
 
@@ -88,6 +88,5 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 
 ## 与旧记录的关系
 
-`docs/agents/alien/` 记录宏内核路径的 QEMU 基线、K3 平台、AIA、SDHCI 与
-NVMe 工作。该目录中的平台事实、驱动协议与测试思路仍可参考，但代码结构不能
-直接套用到隔离域架构。
+旧 `docs/agents/alien/` 记录的宏内核路径 QEMU 基线、K3 平台、AIA、SDHCI 与
+NVMe 工作已随旧树一起删除；相关平台事实与测试思路已在隔离域文档中重写。

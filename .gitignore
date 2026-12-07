@@ -12,7 +12,3 @@ target/
 rust-hello/target/
 dist/
 
-# alien-isolation build outputs
-alien-isolation/out-*/
-alien-isolation/logs/
-alien-isolation/alien-*

@@ -16,8 +16,7 @@ Alien 快照日期为 2026-01-22；两个子模块快照日期为 2025-11-19。
 
 ## 目录约定
 
-源码放在仓库根目录的 `alien-isolation/`。旧的 `alien/` 不删除，作为宏内核
-版本参考。
+源码放在仓库根目录的 `alien-isolation/`。旧的 `alien/` 宏内核树已删除。
 
 `domains/` 与 `domain-lib/` 已从 Git 子模块展开为普通目录，并移除各自的
 `.git`。新目录不包含 `.gitmodules`，也不使用 `git submodule`。
