@@ -74,7 +74,7 @@ M4_END
 镜像：
 
 ```bash
-K3_SD_WRITE=1 ./scripts/alien-isolation/build-k3.sh \
+K3_SD_WRITE=1 ./alien-isolation/scripts/build-k3.sh \
   --mode shell --smp 2 --out alien-isolation/build/k3-shell-write/smp-2
 ```
 

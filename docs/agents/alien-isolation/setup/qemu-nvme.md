@@ -160,8 +160,8 @@ K3 平台的 FAT 挂载点是 `/mnt`，`/tests` 仍来自 initramfs。`write_blo
 ## 构建与运行
 
 ```bash
-./scripts/alien-isolation/build-k3.sh --mode shell --smp 2 --disk
-./scripts/alien-isolation/run-k3-shell-qemu.sh --smp 2 --nvme
+./alien-isolation/scripts/build-k3.sh --mode shell --smp 2 --disk
+./alien-isolation/scripts/run-k3-shell-qemu.sh --smp 2 --nvme
 ```
 
 `--disk` 生成 72 MiB FAT32 镜像 `nvme.img`，内含 `HELLO.TXT`

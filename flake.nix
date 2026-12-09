@@ -101,23 +101,17 @@
               echo "  rust cross build:"
               echo "    cargo build --manifest-path rust-hello/Cargo.toml --release --target riscv64gc-unknown-linux-musl"
               echo
-              echo "  Alien QEMU baseline:"
-              echo "    ./scripts/alien/build-qemu.sh"
-              echo "    ./scripts/alien/run-qemu.sh"
+              echo "  proj59 QEMU:"
+              echo "    ./alien-isolation/scripts/build-qemu.sh"
+              echo "    ./alien-isolation/scripts/run-qemu.sh"
+              echo "    ./alien-isolation/scripts/test-qemu.py --build all"
               echo
-              echo "  Alien K3 image:"
-              echo "    ./scripts/alien/build-k3.sh"
-              echo "    K3_DIAG=1 ./scripts/alien/build-k3.sh"
+              echo "  proj59 K3 image:"
+              echo "    ./alien-isolation/scripts/build-k3.sh"
+              echo "    K3_DIAG=1 ./alien-isolation/scripts/build-k3.sh"
               echo
-              echo "  Alien K3 platform QEMU regression:"
-              echo "    ./scripts/alien/build-k3-qemu.sh"
-              echo "    ./scripts/alien/run-k3-qemu.sh"
-              echo
-              echo "  Alien K3 high-address QEMU check:"
-              echo "    ./scripts/alien/run-k3-high-qemu.sh"
-              echo
-              echo "  Alien K3 board boot:"
-              echo "    ./scripts/alien/boot-k3-board.py"
+              echo "  proj59 K3 board suite:"
+              echo "    ./alien-isolation/scripts/test-k3-board.py --list"
               echo
               echo "  toolchain: nightly-2024-10-25, targets riscv64gc-unknown-none-elf + riscv64gc-unknown-linux-musl"
               echo

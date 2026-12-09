@@ -11,7 +11,7 @@
 
 ## 场景
 
-测试入口为 `scripts/alien-isolation/test-qemu.py`。
+测试入口为 `alien-isolation/scripts/test-qemu.py`。
 
 | 场景 | 核数 | 验证内容 |
 |---|---|---|
@@ -34,13 +34,13 @@
 nix develop
 
 # 单个核数
-./scripts/alien-isolation/build-qemu.sh --smp 8 --log WARN
+./alien-isolation/scripts/build-qemu.sh --smp 8 --log WARN
 
 # 查看场景
-./scripts/alien-isolation/test-qemu.py --list
+./alien-isolation/scripts/test-qemu.py --list
 
 # 构建并运行全部场景
-./scripts/alien-isolation/test-qemu.py --build all
+./alien-isolation/scripts/test-qemu.py --build all
 ```
 
 构建脚本按核数使用独立目录：
@@ -131,7 +131,7 @@ M1 做了三处修改。
 2026-11-22 执行：
 
 ```bash
-./scripts/alien-isolation/test-qemu.py --no-build baseline smp-1 smp-2 smp-4 smp-8 disk-load
+./alien-isolation/scripts/test-qemu.py --no-build baseline smp-1 smp-2 smp-4 smp-8 disk-load
 ```
 
 结果：

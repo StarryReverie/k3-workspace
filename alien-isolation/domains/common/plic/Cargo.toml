@@ -1,7 +1,0 @@
-[workspace]
-members = [
-    "plic",
-	"gplic",
-]
-
-resolver = "2"

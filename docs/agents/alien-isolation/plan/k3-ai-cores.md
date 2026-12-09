@@ -255,8 +255,8 @@ SBI HSM 可以启动 A100，不需要修改固件。
 参考命令：
 
 ```bash
-K3_SMP=16 ./scripts/alien-isolation/build-k3.sh --mode diag --smp 16
-./scripts/alien-isolation/test-k3-board.py --build ai-16
+K3_SMP=16 ./alien-isolation/scripts/build-k3.sh --mode diag --smp 16
+./alien-isolation/scripts/test-k3-board.py --build ai-16
 ```
 
 验收：

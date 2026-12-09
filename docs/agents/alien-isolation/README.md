@@ -1,7 +1,7 @@
 # AlienOS isolation on K3
 
 本目录记录 AlienOS `isolation` 分支的源码导入、构建基线与 K3 隔离域移植。
-旧的 `alien/` 目录继续保留，作为宏内核版本的参考，不与本目录的结论混用。
+旧的 `alien/` 宏内核目录与旧记录已删除，历史结论以本目录和比赛仓库为准。
 
 ## 当前状态
 
@@ -23,6 +23,7 @@
 | K3 PCIe 自主初始化 | PHY 阶段完成：寄存器取证、时钟门控、PHY 初始化与 PLL 锁定；链路训练暂缓 |
 | K3 板端回归 | 完成，`test-k3-board.py` 覆盖诊断、shell、存储、PCIe 降级与可选写 |
 | K3 AI 核心（A100） | M7 完成、M8-0/M8-1a/M8-3 完成：绑定、RVV 上下文、抢占、IME int8/int4/FP16 与 8 hart 并行可用，8 hart 合计约 886 G MAC/s；BF16、稀疏与 TCM 待推进，见 `plan/k3-ai-cores.md` |
+| LLM 运行时（llama2.c） | QEMU 2 核跑通：静态 musl C、只读文件 mmap、VFS 4 KiB 页缓存、read/mmap 共用、块层整页读、`/proc/pagecache` 统计、文件映射 `MADV_DONTNEED`/`MADV_WILLNEED`、写入退役已映射页、PA/VA 分离、等待队列与页缓存边界修复，TinyStories 260K 生成正确；后台预取、策略守护进程与板端待推进，见 `plan/llm-prefetch.md` 与 `plan/vfs-page-cache.md` |
 
 K3 PCIe 的链路训练与真实 NVMe 验收按当前决定暂缓。已完成部分包括 Port4
 的时钟门控、DBI/PHY 访问与 PHY 初始化，记录见
@@ -69,6 +70,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`testing/k3-ime-microkernel.md`](testing/k3-ime-microkernel.md) | K3 A100 IME int8 编码、GEMM 正确性与吞吐 |
 | [`testing/k3-ime-data-types.md`](testing/k3-ime-data-types.md) | K3 A100 IME int4/FP16 正确性、格式探针与吞吐 |
 | [`testing/k3-ime-parallel.md`](testing/k3-ime-parallel.md) | K3 A100 int4 GEMM 寄存器分块、1/2/4/8 hart 扩展与 cluster 对比 |
+| [`testing/llama2-c.md`](testing/llama2-c.md) | 静态 musl C、只读文件 mmap 与 llama2.c 260K 的 QEMU 结果 |
 | [`testing/k3-shell.md`](testing/k3-shell.md) | K3 shell 的 QEMU 与板端回归 |
 | [`testing/k3-storage.md`](testing/k3-storage.md) | SDHCI 读写、块栈与 FAT 回归 |
 | [`testing/qemu-nvme.md`](testing/qemu-nvme.md) | QEMU NVMe 1/2/8 核回归与板端回退 |
@@ -78,11 +80,13 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`plan/roadmap.md`](plan/roadmap.md) | 从 vendor 到 K3 PCIe/NVMe 的粗略路线 |
 | [`plan/k3-ai-cores.md`](plan/k3-ai-cores.md) | K3 A100 AI 核心的硬件事实、研究发现与分阶段适配规划 |
 | [`plan/llm-prefetch.md`](plan/llm-prefetch.md) | 内存受限 LLM 推理的文件 mmap、页缓存预取、异步运行时与运行时移植规划 |
+| [`plan/llama2-runtime-followup.md`](plan/llama2-runtime-followup.md) | 第一阶段 syscall 与运行时地基的剩余目标、顺序和验收标准 |
+| [`plan/vfs-page-cache.md`](plan/vfs-page-cache.md) | 文件页缓存从 task 域收敛到 VFS 域、read/mmap/预取共用与块层多块读规划 |
+| [`plan/pagecache-known-issues.md`](plan/pagecache-known-issues.md) | 页缓存 C1–C6 正确性问题的修复记录、验证与剩余事项 |
 
 新文档按主题放入子目录，不使用数字前缀。
 
 ## 与旧记录的关系
 
-`docs/agents/alien/` 记录宏内核路径的 QEMU 基线、K3 平台、AIA、SDHCI 与
-NVMe 工作。该目录中的平台事实、驱动协议与测试思路仍可参考，但代码结构不能
-直接套用到隔离域架构。
+旧 `docs/agents/alien/` 记录的宏内核路径 QEMU 基线、K3 平台、AIA、SDHCI 与
+NVMe 工作已随旧树一起删除；相关平台事实与测试思路已在隔离域文档中重写。

@@ -169,7 +169,7 @@ IME_DONE cpu=10 vlenb=128 ok=1
 nix develop
 
 # 构建并运行
-./scripts/alien-isolation/test-k3-board.py --build ime-core
+./alien-isolation/scripts/test-k3-board.py --build ime-core
 
 # 板端手动运行
 Alien:/# ai /tests/imecore

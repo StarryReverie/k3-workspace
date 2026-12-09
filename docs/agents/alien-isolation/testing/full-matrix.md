@@ -124,7 +124,7 @@ M6 之后新增可选 SD/FAT 写支持，重新跑了相关矩阵：
 QEMU `fat-write` 会在 QEMU 退出后由主机检查 `sdcard.img` 中的
 `wtest.txt`；板端细节见 [`k3-storage.md`](k3-storage.md)。
 
-板端回归已固化为 `scripts/alien-isolation/test-k3-board.py`，覆盖诊断、
+板端回归已固化为 `alien-isolation/scripts/test-k3-board.py`，覆盖诊断、
 shell、SD 读取、PCIe 降级与可选写；本次 `diag-2`、`shell-8`、
 `storage-read`、`pcie-fallback`、`storage-write` 均通过，已知会话抖动由
 脚本重试。记录见 [`k3-board-suite.md`](k3-board-suite.md)。

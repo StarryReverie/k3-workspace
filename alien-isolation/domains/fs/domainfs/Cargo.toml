@@ -1,7 +1,0 @@
-[workspace]
-members = [
-	"domainfs",
-	"gdomainfs",
-]
-
-resolver = "2"

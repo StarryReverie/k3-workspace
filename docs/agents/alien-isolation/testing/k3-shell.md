@@ -20,7 +20,7 @@ UART IRQ 驱动；没有 AIA 节点时回退到轮询。
 
 ```bash
 nix develop
-./scripts/alien-isolation/test-k3-shell.py --build all
+./alien-isolation/scripts/test-k3-shell.py --build all
 ```
 
 测试等待 `exec args: ["sh`、`AIA: enabled irq N`、全部从 hart 的

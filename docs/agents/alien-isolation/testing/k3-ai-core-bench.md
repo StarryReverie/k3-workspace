@@ -176,7 +176,7 @@ QEMU 用 TCG 模拟向量指令，向量路径比标量还慢，因此 QEMU 数�
 数据，只能证明功能与 `VLEN` 无关性。
 
 ```bash
-nix develop -c ./scripts/alien-isolation/test-k3-shell.py --build v
+nix develop -c ./alien-isolation/scripts/test-k3-shell.py --build v
 ```
 
 ## 7. 回归
@@ -215,13 +215,13 @@ nix develop -c ./scripts/alien-isolation/test-k3-shell.py --build v
 nix develop
 
 # 板端：标准 RVV 计算 + 基线
-./scripts/alien-isolation/test-k3-board.py --build ai-core
+./alien-isolation/scripts/test-k3-board.py --build ai-core
 
 # 板端：A100 定时器抢占
-./scripts/alien-isolation/test-k3-board.py --no-build ai-preempt
+./alien-isolation/scripts/test-k3-board.py --no-build ai-preempt
 
 # QEMU：两种 VLEN
-./scripts/alien-isolation/test-k3-shell.py --build v
+./alien-isolation/scripts/test-k3-shell.py --build v
 
 # 单独运行
 Alien:/# aicore

@@ -24,17 +24,17 @@
 nix develop
 
 # 构建并运行全部场景
-./scripts/alien-isolation/test-k3-qemu.py --build all
+./alien-isolation/scripts/test-k3-qemu.py --build all
 
 # 只运行已有镜像
-./scripts/alien-isolation/test-k3-qemu.py --no-build k3-8
+./alien-isolation/scripts/test-k3-qemu.py --no-build k3-8
 ```
 
 单独构建与运行：
 
 ```bash
-./scripts/alien-isolation/build-k3.sh --smp 8
-./scripts/alien-isolation/run-k3-qemu.sh --smp 8
+./alien-isolation/scripts/build-k3.sh --smp 8
+./alien-isolation/scripts/run-k3-qemu.sh --smp 8
 ```
 
 镜像位于 `alien-isolation/build/k3/smp-N/`，日志位于 `logs/tests/`。
@@ -57,7 +57,7 @@ nix develop
 2026-11-22 执行：
 
 ```bash
-./scripts/alien-isolation/test-k3-qemu.py --build all
+./alien-isolation/scripts/test-k3-qemu.py --build all
 ```
 
 结果：

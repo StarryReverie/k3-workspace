@@ -127,7 +127,7 @@ logs/tests/20261201-013016-alien-isolation-vbind-vbind-a2.log
 
 ```bash
 QEMU_CPU='rv64,v=true,vlen=1024' \
-  ./scripts/alien-isolation/run-k3-shell-qemu.sh --smp 16 \
+  ./alien-isolation/scripts/run-k3-shell-qemu.sh --smp 16 \
   --out alien-isolation/build/k3-shell/smp-16
 ```
 

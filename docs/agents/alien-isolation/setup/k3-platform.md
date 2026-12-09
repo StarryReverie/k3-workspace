@@ -63,8 +63,8 @@ M3 增加 `--mode shell`。该模式构建 K3 域、用户 init 与 bash，并�
 [`k3-console.md`](k3-console.md)，测试见 [`../testing/k3-shell.md`](../testing/k3-shell.md)。
 
 ```bash
-./scripts/alien-isolation/build-k3.sh --mode shell --smp 2
-./scripts/alien-isolation/test-k3-shell.py --build all
+./alien-isolation/scripts/build-k3.sh --mode shell --smp 2
+./alien-isolation/scripts/test-k3-shell.py --build all
 ```
 
 诊断模式仍保留，用于只验证 TCB 的场景。
@@ -73,7 +73,7 @@ M3 增加 `--mode shell`。该模式构建 K3 域、用户 init 与 bash，并�
 
 ```bash
 nix develop
-./scripts/alien-isolation/build-k3.sh --smp 8
+./alien-isolation/scripts/build-k3.sh --smp 8
 ```
 
 脚本执行：
@@ -101,7 +101,7 @@ FIT 只包含内核。诊断模式不需要用户态，因此不打包 ramdisk�
 ## 高地址 QEMU
 
 ```bash
-./scripts/alien-isolation/run-k3-qemu.sh --smp 8
+./alien-isolation/scripts/run-k3-qemu.sh --smp 8
 ```
 
 默认参数：

@@ -7,7 +7,7 @@
 相关文档：[`k3-board.md`](k3-board.md)、[`k3-storage.md`](k3-storage.md)、
 [`full-matrix.md`](full-matrix.md)
 
-本文记录 `scripts/alien-isolation/test-k3-board.py`：把诊断启动、shell、
+本文记录 `alien-isolation/scripts/test-k3-board.py`：把诊断启动、shell、
 SD/FAT 读取、PCIe 降级与可选写测试固化成可重复场景。脚本复用
 `scripts/alien/boot-k3-board.py` 完成板卡会话、TFTP 上传与串口交互。
 
@@ -47,37 +47,37 @@ RVV 或 IME，也单独执行。
 nix develop
 
 # 列出场景
-./scripts/alien-isolation/test-k3-board.py --list
+./alien-isolation/scripts/test-k3-board.py --list
 
 # 构建并运行诊断与 shell
-./scripts/alien-isolation/test-k3-board.py --build diag-2 shell-2
+./alien-isolation/scripts/test-k3-board.py --build diag-2 shell-2
 
 # 16 hart 诊断，包含 A100
-./scripts/alien-isolation/test-k3-board.py --build ai-16
+./alien-isolation/scripts/test-k3-board.py --build ai-16
 
 # A100 绑定与 8 核拒绝
-./scripts/alien-isolation/test-k3-board.py --build ai-bind ai-reject
+./alien-isolation/scripts/test-k3-board.py --build ai-bind ai-reject
 
 # RVV 上下文与迁移限制
-./scripts/alien-isolation/test-k3-board.py --build vstate vbind
+./alien-isolation/scripts/test-k3-board.py --build vstate vbind
 
 # 标准 RVV 计算基线与 A100 抢占
-./scripts/alien-isolation/test-k3-board.py --build ai-core ai-preempt
+./alien-isolation/scripts/test-k3-board.py --build ai-core ai-preempt
 
 # IME int8 微内核
-./scripts/alien-isolation/test-k3-board.py --build ime-core
+./alien-isolation/scripts/test-k3-board.py --build ime-core
 
 # IME int4 与 FP16
-./scripts/alien-isolation/test-k3-board.py --build ime-types
+./alien-isolation/scripts/test-k3-board.py --build ime-types
 
 # 8 hart 并行 int4 GEMM
-./scripts/alien-isolation/test-k3-board.py --build ime-par
+./alien-isolation/scripts/test-k3-board.py --build ime-par
 
 # 使用已有镜像跑完整只读套件
-./scripts/alien-isolation/test-k3-board.py --no-build all
+./alien-isolation/scripts/test-k3-board.py --no-build all
 
 # 可选写测试
-./scripts/alien-isolation/test-k3-board.py \
+./alien-isolation/scripts/test-k3-board.py \
   --no-build --allow-sd-write storage-write
 ```
 
