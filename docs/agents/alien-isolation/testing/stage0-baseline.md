@@ -5,6 +5,7 @@
 适用工具：`nightly-2024-10-25`、QEMU 9 及以上
 记录时间：2026-12-11
 相关文档：[`../plan/memory-object-implementation-order.md`](../plan/memory-object-implementation-order.md)、
+[`../plan/memory-object-known-issues.md`](../plan/memory-object-known-issues.md)、
 [`llama2-c.md`](llama2-c.md)、
 [`../plan/pagecache-known-issues.md`](../plan/pagecache-known-issues.md)
 
@@ -117,6 +118,9 @@ achieved tok/s: 225.806452
 和缺页次数没有单独测量；统计改动不影响缺页路径。
 
 ## 3. 限制
+
+暂不修复的问题统一记录在
+[`../plan/memory-object-known-issues.md`](../plan/memory-object-known-issues.md)。
 
 - `map_refs`、`retired` 在 rmap/revoke 落地前保持为零，不能用来判断回收
   正确性。

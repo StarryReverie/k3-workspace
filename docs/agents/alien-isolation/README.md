@@ -72,6 +72,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`testing/k3-ime-parallel.md`](testing/k3-ime-parallel.md) | K3 A100 int4 GEMM 寄存器分块、1/2/4/8 hart 扩展与 cluster 对比 |
 | [`testing/llama2-c.md`](testing/llama2-c.md) | 静态 musl C、只读文件 mmap 与 llama2.c 260K 的 QEMU 结果 |
 | [`testing/stage0-baseline.md`](testing/stage0-baseline.md) | 内存对象阶段 0：页缓存、全局帧与按域帧观测基线 |
+| [`testing/stage1-rmap.md`](testing/stage1-rmap.md) | 内存对象阶段 1：task 全局 rmap、`/proc/rmap` 与 fork/munmap 验证 |
 | [`testing/k3-shell.md`](testing/k3-shell.md) | K3 shell 的 QEMU 与板端回归 |
 | [`testing/k3-storage.md`](testing/k3-storage.md) | SDHCI 读写、块栈与 FAT 回归 |
 | [`testing/qemu-nvme.md`](testing/qemu-nvme.md) | QEMU NVMe 1/2/8 核回归与板端回退 |
@@ -85,6 +86,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`plan/vfs-page-cache.md`](plan/vfs-page-cache.md) | 文件页缓存从 task 域收敛到 VFS 域、read/mmap/预取共用与块层多块读规划 |
 | [`plan/pagecache-known-issues.md`](plan/pagecache-known-issues.md) | 页缓存 C1–C6 正确性问题的修复记录、验证与剩余事项 |
 | [`plan/memory-object-implementation-order.md`](plan/memory-object-implementation-order.md) | 内存对象、rmap/revoke、swap 与策略的分步实施顺序；异步运行时暂缓 |
+| [`plan/memory-object-known-issues.md`](plan/memory-object-known-issues.md) | 内存对象阶段 0/1 暂不修复的问题、统计口径和验证缺口 |
 
 新文档按主题放入子目录，不使用数字前缀。
 
