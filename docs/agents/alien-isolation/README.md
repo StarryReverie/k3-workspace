@@ -72,6 +72,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`testing/k3-ime-parallel.md`](testing/k3-ime-parallel.md) | K3 A100 int4 GEMM 寄存器分块、1/2/4/8 hart 扩展与 cluster 对比 |
 | [`testing/llama2-c.md`](testing/llama2-c.md) | 静态 musl C、只读文件 mmap 与 llama2.c 260K 的 QEMU 结果 |
 | [`testing/stage0-baseline.md`](testing/stage0-baseline.md) | 内存对象阶段 0：页缓存、全局帧与按域帧观测基线 |
+| [`testing/stage1-rmap.md`](testing/stage1-rmap.md) | 内存对象阶段 1：task 全局 rmap、`/proc/rmap` 与 fork/munmap 验证 |
 | [`testing/k3-shell.md`](testing/k3-shell.md) | K3 shell 的 QEMU 与板端回归 |
 | [`testing/k3-storage.md`](testing/k3-storage.md) | SDHCI 读写、块栈与 FAT 回归 |
 | [`testing/qemu-nvme.md`](testing/qemu-nvme.md) | QEMU NVMe 1/2/8 核回归与板端回退 |
