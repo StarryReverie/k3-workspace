@@ -83,6 +83,7 @@ domain-lib  136007cdca82531f97a4e8da082b2ce48b839d2f
 | [`plan/llama2-runtime-followup.md`](plan/llama2-runtime-followup.md) | 第一阶段 syscall 与运行时地基的剩余目标、顺序和验收标准 |
 | [`plan/vfs-page-cache.md`](plan/vfs-page-cache.md) | 文件页缓存从 task 域收敛到 VFS 域、read/mmap/预取共用与块层多块读规划 |
 | [`plan/pagecache-known-issues.md`](plan/pagecache-known-issues.md) | 页缓存 C1–C6 正确性问题的修复记录、验证与剩余事项 |
+| [`plan/memory-object-implementation-order.md`](plan/memory-object-implementation-order.md) | 内存对象、rmap/revoke、swap 与策略的分步实施顺序；异步运行时暂缓 |
 
 新文档按主题放入子目录，不使用数字前缀。
 
