@@ -33,7 +33,7 @@
 
 | 阶段 | 内容 | 依赖 | 出口条件 |
 |---|---|---|---|
-| 0 | 基线固化与观测 | 无 | QEMU/K3 基线、llama2.c 260K 输出一致；页状态、rmap、revoke、按域帧记账计数可用 |
+| 0 | 基线固化与观测 | 无 | QEMU/K3 基线、llama2.c 260K 输出一致；页状态、按域帧记账计数可用；rmap/revoke 计数随阶段 1、2 加入 |
 | 1 | task 全局 rmap | 0 | `space_id` 分配；文件缺页注册；`munmap`/`madvise`/`exit`/`execve`/`clone` 维护；fork/clone 后一致 |
 | 2 | `task.revoke_pages` | 1 | 查 rmap、清 PTE、TLB、drop 引用；撤销后无悬空 PTE，`map_refs` 归零 |
 | 3 | VFS 页缓存改造 | 2 | `Retired/Revoking` 状态；`get_or_load` 检查退休页；`invalidate` 扫描两侧；映射页走 revoke |
@@ -47,7 +47,7 @@
 ### 阶段 0：基线固化与观测
 
 - 固定 QEMU 1/2/8 核与 K3 2/8 核的启动、shell、存储与 llama2.c 260K 场景。
-- 扩展现有统计：VFS 页状态、`map_refs`、rmap 条目数、revoke 次数与耗时、按域帧记账。
+- 扩展现有统计：VFS 页状态、`map_refs`、按域帧记账；rmap 条目数和 revoke 次数随阶段 1、2 加入。
 - 不改变行为；先记录冷/热 cache 的加载时间、缺页次数和吞吐。
 
 出口条件：同一输入下输出与当前基线一致，统计字段能复现。
