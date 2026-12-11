@@ -5,6 +5,7 @@
 适用工具：`nightly-2024-10-25`、QEMU 9 及以上
 记录时间：2026-12-11
 相关文档：[`../plan/memory-object-implementation-order.md`](../plan/memory-object-implementation-order.md)、
+[`../plan/memory-object-known-issues.md`](../plan/memory-object-known-issues.md)、
 [`stage0-baseline.md`](stage0-baseline.md)、
 [`llama2-c.md`](llama2-c.md)
 
@@ -105,6 +106,10 @@ llama2.c 260K 在 2 核 QEMU 复跑，`achieved tok/s: 225.806452`，只用于�
 没有回归。
 
 ## 5. 限制
+
+暂不修复的问题统一记录在
+[`../plan/memory-object-known-issues.md`](../plan/memory-object-known-issues.md)，
+下面只列与本阶段直接相关的条目。
 
 - 尚未实现 revoke；`by_page` 只被查询，不会被 VFS/virtmem 消费。
 - 非 `CLONE_VM` 的子进程页表复制的是普通帧，不是 `CachedPageRef`；子空间
