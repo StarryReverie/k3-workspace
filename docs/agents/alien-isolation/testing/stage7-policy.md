@@ -179,16 +179,17 @@ C_POLICY_SWAP_OK a_resident=2048 b_resident=2048 b_swapped=64 data=0
 说明：
 
 - `policy-abi` 覆盖文本/二进制切换、SETUP、KEEPALIVE、STATS、SNAPSHOT、
-  非法计划拒绝、第二执行器 `EPERM`、租约过期、重新注册和 `/proc/vmpolicy`；
+  非法计划拒绝、第二执行器 `EPERM`、非执行器读取事件失败、租约过期、
+  重新注册和 `/proc/vmpolicy`；
 - `policy-prefetch` 用 `/tests/llama2` 作为多页文件，Sequential 计划让
   `prefetch_loads` 从 0 增到 29，CANCEL 后快照里 plan 位清零；
 - `policy-swap` 两个 `MAP_SWAP` 区域共 4160 页；A 带 resident 计划保持
   2048 页驻留，B 被回收 64 页到 slot，抽查 B 数据正确；
 - 原有 21 个场景全部通过，llama2.c 输出正常。
 
-日志：`logs/tests/20261212-182854-proj59-policy-*.log`。
+日志：`logs/tests/20261212-190051-proj59-policy-*.log`。
 
-## 9. 顺带修复
+## 9. 顺带修复与加固
 
 - `RMAP-1`：`MADV_DONTNEED` 现在从取 region 到撤销 PTE、删除 rmap 条目都持有
   `mmap` 锁，避免并发 `munmap`/`mmap` 后误删新映射的 rmap 条目。
@@ -197,6 +198,12 @@ C_POLICY_SWAP_OK a_resident=2048 b_resident=2048 b_swapped=64 data=0
 - `VIRTMEM-20`：VFS 文件计划改为按 `(PageKey, region_id)` 保存，同一文件的
   多个 region 不再互相覆盖。
 - `VIRTMEM-26`：`sampling_ms` 下发到 task，用于缺页事件合并。
+- 事件归属：`read`/`poll` 检查调用者 pid，只有执行器能消费事件；
+  其他进程在 `SETUP` 后读取返回 `EPERM`，不再能偷走事件。
+- 并发回收：另一个线程正在回收时返回 `EBUSY`，task 缺页路径重新等待重试，
+  不再把瞬时竞争误报成 `ENOMEM`。
+- 计划清理：`munmap`、exec 和进程退出会清掉对应的 VFS `FILE_PLANS`；
+  同一执行器重新 `SETUP` 也会清掉 task 侧旧本地计划。
 
 ## 10. 限制
 

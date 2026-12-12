@@ -69,8 +69,8 @@
 | VIRTMEM-15 | 6 | 没有自动化的 swap 域崩溃/热替换测试 | `prepare_replace` 的 `EBUSY` 分支和替换成功路径只经过代码审查 | 有 slot 数据时明确拒绝替换；virtmem 缓存 proxy | 增加 dtest/双 swap 域场景 |
 | VIRTMEM-16 | 6 | slot 数据经 `DVec` 跨域传递，多一次 4 KiB 拷贝 | 换出/换入吞吐受拷贝影响 | RAM 后端先保证接口干净 | 真实后端或共享页接口 |
 | VIRTMEM-17 | 6 | 热替换没有迁移 `slot_map`，有数据时直接 `EBUSY` | 不能在线替换有数据的 swap 后端；只能等换入或进程退出 | 明确拒绝，避免丢 slot 数据 | 需要在线替换时实现 slot_map 转移 |
-| VIRTMEM-18 | 7 | 策略作用域只到执行器自己的 pid/地址空间；归属检查用 pid，不是域 capability | 其他进程/线程组不能接受计划；没有真正的设备权限隔离 | 第一个 SETUP 的 pid 独占执行器，区域按 owner_pid 过滤 | 需要跨进程策略或域 capability 时 |
-| VIRTMEM-19 | 7 | 事件读取在 SETUP 后切换为二进制流；poll 非阻塞；与文本读取共用同一设备实例 | 执行器需要轮询；没有共享环或阻塞等待 | 每次 read 消费事件，队列满丢最旧并计数 | 引入异步事件队列或 poll 唤醒时 |
+| VIRTMEM-18 | 7 | 策略作用域只到执行器自己的 pid/地址空间；归属检查用 pid，不是域 capability | 其他进程/线程组不能接受计划；第一个 SETUP 仍可被有权限打开设备的进程抢占 | 第一个 SETUP 的 pid 独占执行器，read/poll/区域都按 pid 过滤 | 需要跨进程策略或域 capability 时 |
+| VIRTMEM-19 | 7 | 事件读取在 SETUP 后切换为二进制流；poll 非阻塞；与文本读取共用同一设备实例 | 执行器需要轮询；没有共享环或阻塞等待 | 每次 read 消费事件；只有执行器 pid 能 read/poll；队列满丢最旧并计数 | 引入异步事件队列或 poll 唤醒时 |
 | VIRTMEM-21 | 7 | 默认文件预取仍关闭，只有显式 Sequential 计划才预取 | 没有执行器时顺序读仍逐页缺页 | 保持阶段 3 行为，便于对比 | 需要内核默认预取时给 task 一个默认深度 |
 | VIRTMEM-22 | 7 | 压力回收只响应 swap resident 上限；slot 满仍 `ENOMEM`，不响应 TCB 全局帧压力 | 其他池耗尽时可能 OOM；slot 配额仍是硬边界 | 复用 `swap_out`，有数据时按计划保护 | 全局配额或真实 swap 后端落地时 |
 | VIRTMEM-23 | 7 | VFS 没有原生事件推送；预取事件由 task 在调用 VFS 后补发 | 执行器看不到 VFS 内部的 invalidate/eviction 事件 | 文件计划存 VFS，统计走 `/proc/pagecache` | 需要完整 VFS 事件源时 |
