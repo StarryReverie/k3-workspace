@@ -1,7 +1,7 @@
 # 内存对象与页面管理已知问题
 
 日期：2026-12-12
-状态：跟踪中；阶段 0–5 暂不修复的问题
+状态：跟踪中；阶段 0–6 暂不修复的问题
 范围：`memory-object-implementation-order.md` 各阶段实现中尚未解决、但后续可以
 修复的缺陷、统计口径和验证缺口。设计上的待定决策不在这里重复，见
 `design2.md` 第 12 节和实施顺序文档第 4 节
@@ -62,7 +62,7 @@
 | VIRTMEM-3 | 4、5 | 事件环已有 `Start`、`SwapOut`、`SwapIn`、`SwapError`，但没有读取接口 | 策略执行器只能看计数，看不到事件内容 | 容量 64 的环 | 阶段 7 事件读取 ABI |
 | VIRTMEM-4 | 4 | 没有 `/proc/vmpolicy/stats` | 调试只能读 `/dev/vmpolicy` 文本 | 设备文本同时输出计数 | 需要结构化统计时补 procfs |
 | VIRTMEM-5 | 4 | `/dev/vmpolicy` 节点只在 VFS 初始化时发现 `virtmem` 域才创建；缺域时打印提示并跳过 | 域启动顺序变化会导致设备节点消失，测试才会发现 | 内核在 VFS 前注册 virtmem；缺失时打印提示 | 调整域初始化顺序或热替换时 |
-| VIRTMEM-6 | 4、5 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 21 场景通过 | 板端回归或热替换测试 |
+| VIRTMEM-6 | 4–6 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 21 场景通过 | 板端回归或热替换测试 |
 | VIRTMEM-7 | 5 | RAM 后端用物理帧保存 slot，不真正减少内存占用 | 换出后帧只是从 swap 页缓存移到槽帧，测试能验证数据但不能验证真实回收 | 阶段 5 只验证机制 | 阶段 6 接真实 swap 后端时 |
 | VIRTMEM-8 | 5 | 私有 fork 遇到 `MAP_SWAP` 区域返回 `EINVAL` | 带 swap 区域的进程不能 fork；没有对象复制/COW | 明确拒绝，避免静默共享匿名页 | 需要 fork + swap 时实现对象复制或 COW |
 | VIRTMEM-9 | 5 | swap-out 只由 `MADV_PAGEOUT` 显式触发 | 没有内存压力驱动的自动回收；配额压力下不会主动换出 | 先提供可控测试入口 | 阶段 7 策略/回收决策 |
@@ -70,7 +70,10 @@
 | VIRTMEM-11 | 5 | swap-in/out 同步完成，slot 读写在 virtmem 锁内做 4 KiB 拷贝 | 大量换出会阻塞同一对象的其他页操作；没有异步 I/O | 先保证正确性 | 真实后端或异步完成队列 |
 | VIRTMEM-12 | 5 | `destroy_swap_object` 遇到在途 swap-out 返回 `EBUSY`；`munmap` 此时把对象留给地址空间析构 | 对象可能延迟到进程退出才释放；没有重试队列 | 保留 id，析构时再删 | 需要及时回收时加重试/引用计数 |
 | VIRTMEM-13 | 5 | `MADV_DONTNEED` 不支持 swap 区域 | 匿名 swap 页不能主动丢弃，只能换出或 munmap | 返回 `EINVAL` | 需要丢弃语义时实现 |
-| VIRTMEM-14 | 5 | RAM 后端容量固定 256 slot、resident 上限 4096 | 测试参数固化；大应用会过早 `ENOMEM` | 测试从 `/dev/vmpolicy` 读取容量自适应 | 阶段 6 真实后端按配置确定 |
+| VIRTMEM-14 | 5、6 | RAM 后端容量固定 256 slot、resident 上限 4096 | 测试参数固化；大应用会过早 `ENOMEM` | 测试从 `/dev/vmpolicy` 读取容量自适应；容量在 swap 域 | 真实后端按配置确定 |
+| VIRTMEM-15 | 6 | 没有自动化的 swap 域崩溃/热替换测试 | `prepare_replace` 的 `EBUSY` 分支和替换成功路径只经过代码审查 | 有 slot 数据时明确拒绝替换；virtmem 缓存 proxy | 增加 dtest/双 swap 域场景 |
+| VIRTMEM-16 | 6 | slot 数据经 `DVec` 跨域传递，多一次 4 KiB 拷贝 | 换出/换入吞吐受拷贝影响 | RAM 后端先保证接口干净 | 真实后端或共享页接口 |
+| VIRTMEM-17 | 6 | 热替换没有迁移 `slot_map`，有数据时直接 `EBUSY` | 不能在线替换有数据的 swap 后端；只能等换入或进程退出 | 明确拒绝，避免丢 slot 数据 | 需要在线替换时实现 slot_map 转移 |
 
 ## 不在本文记录的内容
 

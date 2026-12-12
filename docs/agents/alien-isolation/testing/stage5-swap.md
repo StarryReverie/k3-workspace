@@ -4,6 +4,8 @@
 适用系统：AlienOS `isolation`
 适用工具：`nightly-2024-10-25`、QEMU 9 及以上
 记录时间：2026-12-12
+状态：阶段 5 记录；阶段 6 已把 RAM 后端抽到独立 swap 域，见
+[`stage6-swap-domain.md`](stage6-swap-domain.md)
 相关文档：[`../plan/memory-object-implementation-order.md`](../plan/memory-object-implementation-order.md)、
 [`../plan/memory-object-known-issues.md`](../plan/memory-object-known-issues.md)、
 [`../../../../virtmem-domain-design.md`](../../../../virtmem-domain-design.md)、
