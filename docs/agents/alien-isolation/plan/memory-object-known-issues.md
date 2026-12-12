@@ -73,7 +73,7 @@
 | VIRTMEM-19 | 7 | 事件读取在 SETUP 后切换为二进制流；poll 非阻塞；与文本读取共用同一设备实例 | 执行器需要轮询；没有共享环或阻塞等待 | 每次 read 消费事件；只有执行器 pid 能 read/poll；队列满丢最旧并计数 | 引入异步事件队列或 poll 唤醒时 |
 | VIRTMEM-21 | 7 | 默认文件预取仍关闭，只有显式 Sequential 计划才预取 | 没有执行器时顺序读仍逐页缺页 | 保持阶段 3 行为，便于对比 | 需要内核默认预取时给 task 一个默认深度 |
 | VIRTMEM-22 | 7、9 | VFS 在低于 `FRAME_PRESSURE_HEADROOM` 时淘汰干净页；swap-in `ENOMEM` 时强制 reclaim；slot 满仍 `ENOMEM` | 全局低水位已响应，但多域同时耗尽没有直接压力场景 | 阶段 9 加 `relieve_pressure` 和 force reclaim | 可配置全局上限或板端小内存压力测试 |
-| VIRTMEM-23 | 7、9B | VFS 已原生推送 `INVALIDATE`；LRU 淘汰仍只有全局 `evictions` 计数 | 执行器能看到写/truncate 失效，但看不到页缓存淘汰事件 | 阶段 9B 加 `policy_event` 和 `INVALIDATE`；`EVICT` 只预留事件号 | 需要在淘汰点推送或做共享环时 |
+| VIRTMEM-23 | 7、9B | VFS 已原生推送 `INVALIDATE`；LRU 淘汰仍只有全局 `evictions` 计数 | 执行器能看到写/truncate 失效，但看不到页缓存淘汰事件 | 阶段 9B 加 `policy_event` 和 `INVALIDATE`，`object_id`/页号偏移已与快照对齐；`EVICT` 只预留事件号 | 需要在淘汰点推送或做共享环时 |
 | VIRTMEM-24 | 7 | `CANCEL` 只实现 `KEEP_PAGES`；`DRAIN`、`DROP_CLEAN`、`DROP_ALL_CLEAN` 未实现 | 不能按模式释放干净页或停止新计划 | 返回 `ENOSYS`，避免静默丢页 | 反向回收和 drain 语义完整后 |
 | VIRTMEM-25 | 7 | 私有 fork 重新分配 region id，但父计划不迁移；执行器崩溃后只能靠 TTL/租约过期 | 子进程需要重新提计划；过期窗口内旧计划仍生效 | 计划接收时夹到租约结束 | 需要计划继承或更快失效时 |
 | VIRTMEM-28 | 7 | `virtmem` 仍是一个全局 `STATE` 锁；policy/objects/reclaim 只是代码拆分 | 同一对象的换出与策略查询串行；跨对象并发受限 | 文件拆分降低维护成本，未改锁粒度 | 真实后端或高并发场景 |

@@ -64,16 +64,20 @@ VM_POLICY_EVENT_EVICT      = 11
 ```
 
 `VfsDomain::policy_event` 允许其他域把事件推入执行器队列。VFS 在
-`invalidate_range` 完成缓存状态修改后，释放页缓存锁，再推送一条
-`INVALIDATE`：
+`invalidate_range` 完成缓存状态修改后，释放页缓存锁，再对每个共享该
+`PageKey` 的 open handle 推送一条 `INVALIDATE`：
 
 ```text
 object_kind = FILE
-object_id   = PageKey.inode
-offset      = 起始页号
+object_id   = open handle（与 region 快照的 object_id 一致）
+offset      = 起始对象页号
 pages       = 失效页数
 value0      = 实际失效条目数
 ```
+
+事件 `offset` 统一为**对象页号**；File region 快照里的 `offset` 仍是字节
+偏移，执行器需要显式换算。`REGION_CREATE/DESTROY`、`FAULT`、`PREFETCH` 也在
+同一口径下使用页号。
 
 该事件不再依赖 task 在调用 VFS 后补发，写/truncate 路径本身就能被执行器看到。
 
@@ -93,14 +97,17 @@ value0      = 实际失效条目数
 新增场景 `policy-observability`：
 
 - `SETUP`，采样 1000 ms；
-- 建 16 页文件映射和 8 页匿名映射；
+- 建 16 页文件映射（从文件第 2 页开始）和 8 页匿名映射；
 - 匿名 region 的 resident 必须等于 8；
+- `REGION_CREATE` 事件的 `object_id` 必须等于快照 region，`offset` 必须是页号 2；
 - 触碰 4 个文件页后，快照里 File region 的 resident 至少为 4；
-- 提交文件计划，连续缺页 16 页，`FAULT` 事件数在 `[1, 15]`；
-- 写文件一个字节，必须收到至少 1 个 `INVALIDATE` 事件。
+- 提交文件计划，连续缺页 16 页，`FAULT` 事件数在 `[1, 15]`，offset 在
+  文件页 2..18；
+- 在文件页 2 写一个字节，必须收到 `INVALIDATE` 事件，且 `object_id` 与
+  region 一致、`offset == 2`、`pages == 1`。
 
 ```text
-C_OBS_OK file_region=2 file_resident=4 anon=8 faults=1 invalidates=1 sink=0
+C_OBS_OK file_region=2 file_resident=4 anon=8 faults=1 invalidates=1 create=1 invalidate_offset=2 sink=0
 C_OBS_DONE rc=0
 ```
 
@@ -116,16 +123,17 @@ llama2.c：
 
 ```text
 OUTPUT: Once upon a time, there was a
-achieved tok/s: 241.379310
+achieved tok/s: 411.764706
 ```
 
-日志：`logs/tests/20261213-002856-proj59-*.log`。
+日志：`logs/tests/20261213-011913-proj59-*.log`。
 
 ## 6. 限制
 
 - `EVICT` 事件未在 LRU 淘汰点推送；
 - File `resident` 是页缓存驻留，不是 PTE 映射数；
 - 同一文件的多个 region 按各自 offset/pages 查询缓存，可能重复统计同一页；
-- `INVALIDATE` 事件只带 object_id/page 范围，没有 region_id，执行器需要结合快照映射；
+- `INVALIDATE` 是 object-scoped 事件，`region_id` 为 0；执行器按
+  `object_id` + 页号匹配 region，必要时换算快照的字节 offset；
 - 热替换后的按域统计（`OBS-6`）仍未处理；
 - 页缓存/swap/域堆的用途拆分仍未完成（`OBS-2`）。

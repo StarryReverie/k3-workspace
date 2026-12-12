@@ -76,6 +76,7 @@ uart/rtc 的 ioctl 分支被任意 command 打崩。
 - 未 `SETUP`：文本统计，保留原有字段；
 - `SETUP` 后：`[u32 count][VmPolicyEvent...]`，每次 read 消费事件；
 - `poll` 只在有事件时返回 `IN`；
+- 事件 `offset` 是对象页号；File region 快照里的 `offset` 是字节偏移；
 - `STATS` 始终走 ioctl。
 
 ## 3. 区域注册
