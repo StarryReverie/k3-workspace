@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–6 已完成；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–7 已完成；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -116,6 +116,8 @@ write/truncate 后旧 PTE 不再指向旧页。
 出口条件：阶段 5 的测试通过 proxy 重跑；swap 域崩溃或替换时 virtmem 有明确降级行为。
 
 ### 阶段 7：策略 ABI 与执行器
+
+状态：已完成，记录见 [`../testing/stage7-policy.md`](../testing/stage7-policy.md)。
 
 - `/dev/vmpolicy` 完整实现：`SETUP`、`SUBMIT`、`CANCEL`、`SNAPSHOT`、`KEEPALIVE`、`STATS`。
 - 事件来自 task、VFS、virtmem；计划在 virtmem 协调，文件页计划交给 VFS，swap 页计划留在 virtmem。
