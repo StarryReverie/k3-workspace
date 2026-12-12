@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–8 已实现；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–8 已完成；阶段 9/9B/9C/10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -10,6 +10,7 @@
 [`swap-domain-design.md`](../../../../swap-domain-design.md)、
 [`vfs-page-cache.md`](vfs-page-cache.md)、
 [`pagecache-known-issues.md`](pagecache-known-issues.md)、
+[`policy-executor.md`](policy-executor.md)、
 [`llm-prefetch.md`](llm-prefetch.md)
 
 ## 1. 结论
@@ -19,7 +20,8 @@
 ```text
 基线 → task rmap → task.revoke_pages → VFS 页缓存
      → virtmem 骨架 → swap 后端与 SwapObject
-     → swap 域抽取（可选） → 策略 ABI 与执行器
+     → swap 域抽取（可选） → 策略 ABI 与控制面
+     → 配额与可观测性 → 实际策略执行器 → 上板验收
 ```
 
 原则：
@@ -40,8 +42,12 @@
 | 4 | virtmem 域骨架 | 3 | 新域可启动；`get_swap_page` 返回 `ENOSYS`；配额记账与 `/dev/vmpolicy` 桩可用 |
 | 5 | swap 后端与 SwapObject | 4 | `slot_map`、swap-out/in、匿名大块按需缺页、PTE 侧表；数据正确、slot 无泄漏 |
 | 6 | 抽取 swap 域（可选） | 5 | 接口稳定后把 slot/IO 搬入独立域；同一组 swap 测试通过 proxy 重跑 |
-| 7 | 策略 ABI 与执行器 | 4、5 | `/dev/vmpolicy` 完整；事件、计划、默认行为；执行器失效回默认行为 |
+| 7 | 策略 ABI 与控制面 | 4、5 | `/dev/vmpolicy` 完整；事件、计划、默认行为；执行器失效回默认行为（实际执行器在阶段 9C） |
 | 8 | rmap/revoke 正确性收口 | 2、3、7 | TLB 语义有结论；stale rmap 条目清理并计数；文件写与缺页并发压力通过 |
+| 9 | 内存压力与配额 | 5、7、8 | 全局帧配额与优雅 `ENOMEM`；压力回收响应全局压力；无数据丢失 |
+| 9B | 可观测性与策略输入 | 7、9 | 文件/匿名 region 驻留统计可从 `/dev/vmpolicy` 读到；VFS 事件可用；统计口径一致 |
+| 9C | 实际策略执行器 | 7、9B | 事件驱动的执行器闭环；合成负载与 llama2 有可测收益；失效后回默认行为 |
+| 10 | 上板验收 | 9、9B、9C | K3 1/2/8 核、TLB 语义、长时间压力与执行器负载通过 |
 
 ## 3. 阶段说明
 
@@ -117,16 +123,18 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 出口条件：阶段 5 的测试通过 proxy 重跑；swap 域崩溃或替换时 virtmem 有明确降级行为。
 
-### 阶段 7：策略 ABI 与执行器
+### 阶段 7：策略 ABI 与控制面
 
 状态：已完成，记录见 [`../testing/stage7-policy.md`](../testing/stage7-policy.md)。
 
 - `/dev/vmpolicy` 完整实现：`SETUP`、`SUBMIT`、`CANCEL`、`SNAPSHOT`、`KEEPALIVE`、`STATS`。
 - 事件来自 task、VFS、virtmem；计划在 virtmem 协调，文件页计划交给 VFS，swap 页计划留在 virtmem。
 - 默认行为：文件缺页 `task -> VFS`，swap 缺页 `task -> virtmem`；执行器失效后回默认行为。
-- 示例策略：Sequential、Resident、Default；先验证文件页预取，再验证 KV 换出。
+- 示例策略：Sequential、Resident、Default；阶段 7 只验证计划参数的效果
+  （文件预取、swap 驻留），真实的事件驱动执行器在阶段 9C。
 
-出口条件：策略执行器能注册、提交计划、取消并恢复；文件预取命中率可测；KV 换出在配额压力下生效。
+出口条件：控制面能注册、提交计划、取消并恢复；计划参数效果可测；
+真实执行器在阶段 9C 验收。
 
 阶段 7 合并后的 swap 加固（`MAP_SWAP` 的 `MADV_DONTNEED`、`CLONE_VM`
 并发场景）见 [`../testing/swap-hardening.md`](../testing/swap-hardening.md)。
@@ -144,6 +152,61 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 出口条件：30 个 QEMU 场景通过；压力后 rmap 回到基线；`tlb_failures` 为 0。
 
+### 阶段 9：内存压力与配额
+
+状态：计划。
+
+- TCB 全局帧硬上限：分配失败返回错误而不是 panic；接口按 `VIRTMEM-1` 落地。
+- VFS/virtmem 预算与全局配额联动：swap resident/slot 之外的池耗尽也能触发回收或
+  优雅失败。
+- 压力回收响应全局帧压力，而不是只看 swap resident 上限（`VIRTMEM-22`）。
+- 统计口径按用途拆分（`OBS-1/2`），为策略执行器提供可信输入。
+
+出口条件：帧耗尽路径返回 `ENOMEM`；压力下有回收、无数据丢失；分配器不再
+因用户可控内存耗尽而 panic。
+
+### 阶段 9B：可观测性与策略输入
+
+状态：计划。
+
+- 文件/匿名 region 的 resident/swapped 统计（`VIRTMEM-27`），让执行器只靠
+  `/dev/vmpolicy` 就能做决策。
+- VFS 原生事件上报（`VIRTMEM-23`），不再由 task 事后补发。
+- 事件种类覆盖 `REGION_CREATE/DESTROY`、`FAULT`、`PREFETCH`、`SWAP_IN/OUT`、
+  `PRESSURE`；校验 `sampling_ms` 的事件合并效果。
+- 热替换后的按域统计与口径（`OBS-6`）。
+
+出口条件：`/dev/vmpolicy` 快照与 `/proc/pagecache`、`/proc/rmap` 的对应计数
+一致；执行器不需要读旁路 procfs 就能判断文件页/swap 页驻留。
+
+### 阶段 9C：实际策略执行器
+
+状态：计划，详细设计见 [`policy-executor.md`](policy-executor.md)。
+
+- 用户态 in-process agent：随应用启动，`SETUP` 注册，轮询/读取事件。
+- 按 region 维护访问历史，检测顺序/随机模式，动态提交/取消 Sequential 计划。
+- 根据 swap 事件与驻留统计维护 Resident 计划，冷区域回默认行为。
+- `KEEPALIVE`、epoch、租约失效与执行器退出恢复。
+- 合成顺序/随机/混合负载、llama2 模型 mmap、MAP_SWAP 热冷区域四类验收。
+
+出口条件：执行器能根据事件完成“提交 → 观察 → 取消/切换”的闭环；顺序阶段
+预取命中上升、随机阶段不做大量无效预取；llama2 输出一致且稳态不退化；
+执行器退出后计划在租约内失效。
+
+### 阶段 10：上板验收
+
+状态：计划。
+
+- K3 1/2/8 核启动、shell、存储回归。
+- 确认板端固件的 RFENCE 完成语义；若不同步，补完成屏障（`REVOKE-3` 的
+  板端结论）。
+- 长时间压力：文件写/缺页、swap、执行器负载。
+- 全局配额、优雅 `ENOMEM`、执行器退出的板端行为。
+- 与 QEMU 对照 llama2 输出、吞吐和内存统计。
+
+出口条件：板端无 panic、无泄漏；压力后 rmap/swap/配额计数回到基线；
+执行器负载下数据正确；llama2 输出一致。
+
 ## 4. Gate 与待定决策
 
 | Gate | 位置 | 不通过时的处理 |
@@ -151,6 +214,7 @@ write/truncate 后旧 PTE 不再指向旧页。
 | A | 阶段 2 之后 | 暂停 VFS 改造，先修 rmap/revoke 与 SMP TLB |
 | B | 阶段 3 之后 | 不进入 swap；先修页缓存正确性与热替换 |
 | C | 阶段 5 之后 | 不进入策略；先修 swap 数据一致性与 slot 泄漏 |
+| D | 阶段 9C 之后 | 不进入上板；先补执行器闭环、统计口径或失效恢复 |
 
 进入阶段 5 前需要定下：
 
@@ -172,3 +236,8 @@ write/truncate 后旧 PTE 不再指向旧页。
 - 可写文件页缓存、COW、共享可写映射、`mremap`。
 - swap 压缩、discard/TRIM、swap 优先级。
 - 策略执行器的动态加载；本期仍是静态编译。
+- 系统级/跨进程策略执行器：阶段 9C 先做 in-process agent；要服务其他进程需要
+  新的 ABI、capability 和跨地址空间事件，单独立项。
+- `CANCEL` 的 `DRAIN`、`DROP_CLEAN`、`DROP_ALL_CLEAN`；阶段 9C 只依赖
+  `KEEP_PAGES`。
+- 默认文件预取：仍关闭，只有执行器显式提交 Sequential 计划才预取。
