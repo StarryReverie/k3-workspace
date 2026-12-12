@@ -8,6 +8,8 @@
 相关文档：[`memory-object-implementation-order.md`](memory-object-implementation-order.md)、
 [`../testing/stage0-baseline.md`](../testing/stage0-baseline.md)、
 [`../testing/stage1-rmap.md`](../testing/stage1-rmap.md)、
+[`../testing/stage7-policy.md`](../testing/stage7-policy.md)、
+[`../testing/swap-hardening.md`](../testing/swap-hardening.md)、
 [`pagecache-known-issues.md`](pagecache-known-issues.md)
 
 ## 使用方式
@@ -58,13 +60,11 @@
 |---|---|---|---|---|---|
 | VIRTMEM-1 | 4、5 | swap slot/resident 配额已执行；TCB 全局帧硬上限仍只是计数，TCB OOM 仍由分配器 panic 处理 | 内存压力下 swap 层能返回 `ENOMEM`，但全局帧耗尽没有优雅失败 | 阶段 5 先做 swap 自己的预算 | TCB 分配器支持错误返回或全局配额落地时 |
 | VIRTMEM-5 | 4 | `/dev/vmpolicy` 节点只在 VFS 初始化时发现 `virtmem` 域才创建；缺域时打印提示并跳过 | 域启动顺序变化会导致设备节点消失，测试才会发现 | 内核在 VFS 前注册 virtmem；缺失时打印提示 | 调整域初始化顺序或热替换时 |
-| VIRTMEM-6 | 4–7 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 24 场景与 `/proc/vmpolicy` 通过 | 板端回归或热替换测试 |
+| VIRTMEM-6 | 4–7 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 26 场景与 `/proc/vmpolicy` 通过 | 板端回归或热替换测试 |
 | VIRTMEM-7 | 5 | RAM 后端用物理帧保存 slot，不真正减少内存占用 | 换出后帧只是从 swap 页缓存移到槽帧，测试能验证数据但不能验证真实回收 | 阶段 5 只验证机制 | 阶段 6 接真实 swap 后端时 |
 | VIRTMEM-8 | 5 | 私有 fork 遇到 `MAP_SWAP` 区域返回 `EINVAL` | 带 swap 区域的进程不能 fork；没有对象复制/COW | 明确拒绝，避免静默共享匿名页 | 需要 fork + swap 时实现对象复制或 COW |
-| VIRTMEM-10 | 5 | `CLONE_VM` 下的并发缺页/换出没有压力测试 | 线程共享地址空间时 revoke 与 swap-in 的竞态只靠代码审查 | 单进程和 fork 拒绝场景已覆盖 | 增加 pthread/裸 clone 测试或板端回归 |
 | VIRTMEM-11 | 5 | swap-in/out 同步完成，slot 读写在 virtmem 锁内做 4 KiB 拷贝 | 大量换出会阻塞同一对象的其他页操作；没有异步 I/O | 先保证正确性 | 真实后端或异步完成队列 |
 | VIRTMEM-12 | 5 | `destroy_swap_object` 遇到在途 swap-out 返回 `EBUSY`；`munmap` 此时把对象留给地址空间析构 | 对象可能延迟到进程退出才释放；没有重试队列 | 保留 id，析构时再删 | 需要及时回收时加重试/引用计数 |
-| VIRTMEM-13 | 5 | `MADV_DONTNEED` 不支持 swap 区域 | 匿名 swap 页不能主动丢弃，只能换出或 munmap | 返回 `EINVAL` | 需要丢弃语义时实现 |
 | VIRTMEM-14 | 5、6 | RAM 后端容量固定 256 slot、resident 上限 4096 | 测试参数固化；大应用会过早 `ENOMEM` | 测试从 `/dev/vmpolicy` 读取容量自适应；容量在 swap 域 | 真实后端按配置确定 |
 | VIRTMEM-15 | 6 | 没有自动化的 swap 域崩溃/热替换测试 | `prepare_replace` 的 `EBUSY` 分支和替换成功路径只经过代码审查 | 有 slot 数据时明确拒绝替换；virtmem 缓存 proxy | 增加 dtest/双 swap 域场景 |
 | VIRTMEM-16 | 6 | slot 数据经 `DVec` 跨域传递，多一次 4 KiB 拷贝 | 换出/换入吞吐受拷贝影响 | RAM 后端先保证接口干净 | 真实后端或共享页接口 |
