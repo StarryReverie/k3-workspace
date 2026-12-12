@@ -26,6 +26,9 @@ fn revoke_pages(
 `object` 是对象键，`start`/`count` 是对象页范围，`generation` 是页缓存实例的
 版本；只有同时匹配版本和物理地址的映射才会被撤销。返回值是实际撤销的虚拟页数。
 
+> 阶段 8 将接口改为一次携带 `(page index, generation)` 列表的批量形式，见
+> [`stage8-rmap-revoke.md`](stage8-rmap-revoke.md)。
+
 ## 2. 实现
 
 - `AddressSpace` 创建时分配 `space_id`，`new_space` 把 `Weak` 句柄登记到

@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–7 已完成；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–8 已实现；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -41,6 +41,7 @@
 | 5 | swap 后端与 SwapObject | 4 | `slot_map`、swap-out/in、匿名大块按需缺页、PTE 侧表；数据正确、slot 无泄漏 |
 | 6 | 抽取 swap 域（可选） | 5 | 接口稳定后把 slot/IO 搬入独立域；同一组 swap 测试通过 proxy 重跑 |
 | 7 | 策略 ABI 与执行器 | 4、5 | `/dev/vmpolicy` 完整；事件、计划、默认行为；执行器失效回默认行为 |
+| 8 | rmap/revoke 正确性收口 | 2、3、7 | TLB 语义有结论；stale rmap 条目清理并计数；文件写与缺页并发压力通过 |
 
 ## 3. 阶段说明
 
@@ -64,7 +65,8 @@
 ### 阶段 2：task.revoke_pages
 
 - 两阶段：先查 rmap 并释放 rmap 锁，再按地址空间清 PTE、收集引用，最后 drop。
-- 接口形状按 `virtmem-domain-design.md` 的 `revoke_pages(object, start, count, generation)`。
+- 接口形状按 `virtmem-domain-design.md` 的 `revoke_pages(object, start, count, generation)`；
+  阶段 8 改为一次调用携带 `(page index, generation)` 列表。
 - 先单核用本地 `sfence.vma` 验证；多核补远程 fence/IPI，再进入阶段 3 的 SMP 测试。
 - 不持 `address_space` 锁 drop 引用，不持页缓存锁调用 task。
 
@@ -128,6 +130,19 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 阶段 7 合并后的 swap 加固（`MAP_SWAP` 的 `MADV_DONTNEED`、`CLONE_VM`
 并发场景）见 [`../testing/swap-hardening.md`](../testing/swap-hardening.md)。
+
+### 阶段 8：rmap/revoke 正确性收口
+
+状态：已完成，记录见 [`../testing/stage8-rmap-revoke.md`](../testing/stage8-rmap-revoke.md)。
+
+- 确认 OpenSBI 1.x 的 RFENCE 在返回前等待所有目标 hart 完成，并检查 SBI
+  错误；失败计入 `/proc/rmap` 的 `tlb_failures`。
+- `revoke_pages` 改为批量 `(page index, generation)` 列表，一次失效只广播一次。
+- PA/generation 不匹配时精确删除 rmap 条目，不再留在表里等下次缺页覆盖。
+- 保留 rmap 作为 fork 懒共享的唯一来源；父页表校验防止 stale 条目误删子页。
+- 新增 `revoke-stress`，并把 `swap-thread`、`revoke-stress` 放到 4/8 核。
+
+出口条件：30 个 QEMU 场景通过；压力后 rmap 回到基线；`tlb_failures` 为 0。
 
 ## 4. Gate 与待定决策
 
