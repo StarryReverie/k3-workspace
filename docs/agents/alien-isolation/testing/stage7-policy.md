@@ -101,16 +101,18 @@ uart/rtc 的 ioctl 分支被任意 command 打崩。
   `lease_expiries`。
 - 计划 TTL 在接收时夹到租约结束，任务/VFS 的本地副本按同一时间过期，
   执行器崩溃后不会无限期预取或保护 swap 页。
-- `SETUP` 的 `sampling_ms` 暂未下发到 task；task 固定按 100 ms 合并缺页事件。
+- `SETUP` 的 `sampling_ms` 随计划下发到 task，缺页事件按该周期合并；
+  上限 1000 ms，0 按 1 ms 处理。
 
 ## 5. 计划执行
 
 `SUBMIT` 在 virtmem 校验版本、region 归属、epoch、TTL、depth 和 residency，
 返回 accepted / rejected / expired。
 
-- `File`：virtmem 记录计划，并把 `(region_id, depth, residency, expires, epoch)`
-  推到 task region；task 在第一次带计划缺页时把 plan 写入 VFS，然后按顺序
-  预取，单次最多 8 页。
+- `File`：virtmem 记录计划，并把
+  `(region_id, depth, residency, sampling, expires, epoch)` 推到 task region；
+  task 在第一次带计划缺页时把 plan 写入 VFS，然后按顺序预取，单次最多 8 页。
+  VFS 的计划表按 `(PageKey, region_id)` 保存，同一文件的多个 region 互不覆盖。
 - `Swap`：virtmem 保留 object 级计划，用于 pressure reclaim。
 - `Anon`：只登记和展示，本阶段不执行回收。
 
@@ -137,6 +139,7 @@ uart/rtc 的 ioctl 分支被任意 command 打崩。
 | `domain-lib/interface/src/vfs.rs` | `set_file_plan` |
 | `domain-lib/interface/src/task.rs` | `set_region_plan` / `clear_region_plan` |
 | `domains/fs/devfs/devfs/src/vmpolicy.rs` | ioctl、二进制事件、文本统计 |
+| `domains/fs/procfs/procfs/src/vmpolicy.rs` | `/proc/vmpolicy` 结构化统计 |
 | `domains/common/syscall/syscall/src/fs/control.rs` | policy ioctl 放行 |
 | `domains/common/virtmem/virtmem/src/lib.rs` | State、init、trait 转发 |
 | `domains/common/virtmem/virtmem/src/policy.rs` | region/event/executor/plan 逻辑 |
@@ -176,23 +179,31 @@ C_POLICY_SWAP_OK a_resident=2048 b_resident=2048 b_swapped=64 data=0
 说明：
 
 - `policy-abi` 覆盖文本/二进制切换、SETUP、KEEPALIVE、STATS、SNAPSHOT、
-  非法计划拒绝、第二执行器 `EPERM`、租约过期和重新注册；
+  非法计划拒绝、第二执行器 `EPERM`、租约过期、重新注册和 `/proc/vmpolicy`；
 - `policy-prefetch` 用 `/tests/llama2` 作为多页文件，Sequential 计划让
   `prefetch_loads` 从 0 增到 29，CANCEL 后快照里 plan 位清零；
 - `policy-swap` 两个 `MAP_SWAP` 区域共 4160 页；A 带 resident 计划保持
   2048 页驻留，B 被回收 64 页到 slot，抽查 B 数据正确；
 - 原有 21 个场景全部通过，llama2.c 输出正常。
 
-日志：`logs/tests/20261212-181602-proj59-policy-*.log`。
+日志：`logs/tests/20261212-182854-proj59-policy-*.log`。
 
-## 9. 限制
+## 9. 顺带修复
+
+- `RMAP-1`：`MADV_DONTNEED` 现在从取 region 到撤销 PTE、删除 rmap 条目都持有
+  `mmap` 锁，避免并发 `munmap`/`mmap` 后误删新映射的 rmap 条目。
+- `VIRTMEM-4`：新增 `/proc/vmpolicy`，输出 ABI、执行器、计划、事件、配额和
+  swap 计数。
+- `VIRTMEM-20`：VFS 文件计划改为按 `(PageKey, region_id)` 保存，同一文件的
+  多个 region 不再互相覆盖。
+- `VIRTMEM-26`：`sampling_ms` 下发到 task，用于缺页事件合并。
+
+## 10. 限制
 
 - 策略只作用于执行器自己的 pid/地址空间；没有跨进程/跨域策略。
 - 默认文件预取仍关闭，只有显式 Sequential 计划才预取。
-- 文件计划按文件身份保存，同一文件多个 region 共享一个深度。
 - 事件读取没有阻塞等待或共享环，执行器需要轮询 `poll`/`read`。
 - 压力回收只响应 swap resident 上限，不响应 TCB 全局帧压力。
 - VFS 没有原生事件上报；预取事件由 task 在调用 VFS 后补发。
 - `CANCEL` 只实现 `KEEP_PAGES`。
 - 快照中 File/Anon region 的 resident/swapped 仍为 0，只有 Swap region 统计。
-- `sampling_ms` 未下发，task 固定 100 ms 合并缺页事件。

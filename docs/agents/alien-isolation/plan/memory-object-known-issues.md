@@ -33,7 +33,6 @@
 
 | 编号 | 阶段 | 问题 | 影响 | 当前处理 | 复查条件 |
 |---|---|---|---|---|---|
-| RMAP-1 | 1 | `madvise(DONTNEED)` 释放 `mmap` 锁后才撤销 PTE；同一范围被并发 `munmap` 后重新 `mmap` 时没有重新校验 region | 极端并发下 rmap 可能删掉新映射的条目 | 缺页路径已重新校验，`madvise` 未做 | 复用缺页的 region 校验，或补 madvise 并发场景 |
 | RMAP-4 | 1 | `AddressSpace::Drop` 先清 rmap，`VmSpace` 随后才释放 `CachedPageRef` | 进程退出与 VFS revoke 并发时存在 rmap 已空、`map_refs` 仍大于零的窗口 | revoke 跳过已注销空间，引用由退出路径的 `put_page` 递减；阶段 3 未观察到泄漏 | 进程退出与写并发测试 |
 | RMAP-5 | 1 | `mremap` 未实现 | VA 移动后 rmap 不会更新；实现 `mremap` 时必须同时迁移条目 | 无 | 实现 `mremap` 时 |
 | RMAP-6 | 1 | `remove_space` 线性扫描全部 VA 条目 | 大进程退出时是 O(n)，当前规模可接受 | 无 | 映射数量上千或退出延迟明显时改为按空间索引 |
@@ -58,9 +57,8 @@
 | 编号 | 阶段 | 问题 | 影响 | 当前处理 | 复查条件 |
 |---|---|---|---|---|---|
 | VIRTMEM-1 | 4、5 | swap slot/resident 配额已执行；TCB 全局帧硬上限仍只是计数，TCB OOM 仍由分配器 panic 处理 | 内存压力下 swap 层能返回 `ENOMEM`，但全局帧耗尽没有优雅失败 | 阶段 5 先做 swap 自己的预算 | TCB 分配器支持错误返回或全局配额落地时 |
-| VIRTMEM-4 | 4 | 没有 `/proc/vmpolicy/stats` | 调试只能读 `/dev/vmpolicy` 文本 | 设备文本同时输出计数 | 需要结构化统计时补 procfs |
 | VIRTMEM-5 | 4 | `/dev/vmpolicy` 节点只在 VFS 初始化时发现 `virtmem` 域才创建；缺域时打印提示并跳过 | 域启动顺序变化会导致设备节点消失，测试才会发现 | 内核在 VFS 前注册 virtmem；缺失时打印提示 | 调整域初始化顺序或热替换时 |
-| VIRTMEM-6 | 4–7 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 24 场景通过 | 板端回归或热替换测试 |
+| VIRTMEM-6 | 4–7 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 24 场景与 `/proc/vmpolicy` 通过 | 板端回归或热替换测试 |
 | VIRTMEM-7 | 5 | RAM 后端用物理帧保存 slot，不真正减少内存占用 | 换出后帧只是从 swap 页缓存移到槽帧，测试能验证数据但不能验证真实回收 | 阶段 5 只验证机制 | 阶段 6 接真实 swap 后端时 |
 | VIRTMEM-8 | 5 | 私有 fork 遇到 `MAP_SWAP` 区域返回 `EINVAL` | 带 swap 区域的进程不能 fork；没有对象复制/COW | 明确拒绝，避免静默共享匿名页 | 需要 fork + swap 时实现对象复制或 COW |
 | VIRTMEM-10 | 5 | `CLONE_VM` 下的并发缺页/换出没有压力测试 | 线程共享地址空间时 revoke 与 swap-in 的竞态只靠代码审查 | 单进程和 fork 拒绝场景已覆盖 | 增加 pthread/裸 clone 测试或板端回归 |
@@ -73,13 +71,11 @@
 | VIRTMEM-17 | 6 | 热替换没有迁移 `slot_map`，有数据时直接 `EBUSY` | 不能在线替换有数据的 swap 后端；只能等换入或进程退出 | 明确拒绝，避免丢 slot 数据 | 需要在线替换时实现 slot_map 转移 |
 | VIRTMEM-18 | 7 | 策略作用域只到执行器自己的 pid/地址空间；归属检查用 pid，不是域 capability | 其他进程/线程组不能接受计划；没有真正的设备权限隔离 | 第一个 SETUP 的 pid 独占执行器，区域按 owner_pid 过滤 | 需要跨进程策略或域 capability 时 |
 | VIRTMEM-19 | 7 | 事件读取在 SETUP 后切换为二进制流；poll 非阻塞；与文本读取共用同一设备实例 | 执行器需要轮询；没有共享环或阻塞等待 | 每次 read 消费事件，队列满丢最旧并计数 | 引入异步事件队列或 poll 唤醒时 |
-| VIRTMEM-20 | 7 | 文件计划按文件身份保存，同一文件多个 region 共享一个深度；取消只在 owner region 匹配时清除 | 多个映射同一文件时计划会互相覆盖 | 单 region 语义先保证正确性 | 需要按范围/region 独立计划时 |
 | VIRTMEM-21 | 7 | 默认文件预取仍关闭，只有显式 Sequential 计划才预取 | 没有执行器时顺序读仍逐页缺页 | 保持阶段 3 行为，便于对比 | 需要内核默认预取时给 task 一个默认深度 |
 | VIRTMEM-22 | 7 | 压力回收只响应 swap resident 上限；slot 满仍 `ENOMEM`，不响应 TCB 全局帧压力 | 其他池耗尽时可能 OOM；slot 配额仍是硬边界 | 复用 `swap_out`，有数据时按计划保护 | 全局配额或真实 swap 后端落地时 |
 | VIRTMEM-23 | 7 | VFS 没有原生事件推送；预取事件由 task 在调用 VFS 后补发 | 执行器看不到 VFS 内部的 invalidate/eviction 事件 | 文件计划存 VFS，统计走 `/proc/pagecache` | 需要完整 VFS 事件源时 |
 | VIRTMEM-24 | 7 | `CANCEL` 只实现 `KEEP_PAGES`；`DRAIN`、`DROP_CLEAN`、`DROP_ALL_CLEAN` 未实现 | 不能按模式释放干净页或停止新计划 | 返回 `ENOSYS`，避免静默丢页 | 反向回收和 drain 语义完整后 |
 | VIRTMEM-25 | 7 | 私有 fork 重新分配 region id，但父计划不迁移；执行器崩溃后只能靠 TTL/租约过期 | 子进程需要重新提计划；过期窗口内旧计划仍生效 | 计划接收时夹到租约结束 | 需要计划继承或更快失效时 |
-| VIRTMEM-26 | 7 | `sampling_ms` 只校验不生效，task 固定 100 ms 合并缺页事件 | 执行器不能调整事件频率 | 固定值先保证队列不被打爆 | 下发 sampling 到 task 本地计划时 |
 | VIRTMEM-27 | 7 | 快照里 File/Anon region 的 resident/swapped 恒为 0 | 执行器只能从 Swap region 读驻留统计，文件页统计要读 `/proc/pagecache` | 先只统计 swap object 页 | VFS 提供按 inode 页统计时 |
 | VIRTMEM-28 | 7 | `virtmem` 仍是一个全局 `STATE` 锁；policy/objects/reclaim 只是代码拆分 | 同一对象的换出与策略查询串行；跨对象并发受限 | 文件拆分降低维护成本，未改锁粒度 | 真实后端或高并发场景 |
 
