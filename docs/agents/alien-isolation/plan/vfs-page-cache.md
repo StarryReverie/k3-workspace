@@ -1,7 +1,7 @@
 # VFS 文件页缓存重构规划
 
 日期：2026-12-06
-状态：P0–P3 已落地；P4 的 `MADV_DONTNEED`/`MADV_WILLNEED` 已完成；页缓存正确性问题 C1–C6 已在 `pagecache-correctness` 分支修复
+状态：P0–P3 已落地；P4 的 `MADV_DONTNEED`/`MADV_WILLNEED` 已完成；页缓存正确性问题 C1–C6 已在 `pagecache-correctness` 分支修复；阶段 3 起映射页失效改为 retire + `task.revoke_pages`，本文的 retire-only 描述保留为历史记录，见 [`../testing/stage3-page-cache.md`](../testing/stage3-page-cache.md)
 范围：把文件页缓存从 task 域收敛到 VFS 域，让 `read()`、mmap 与预取共用同一份
 4 KiB 页；`cache_blk` 退回元数据缓存；块层补多块读。可写映射、COW 与写回
 放在后续阶段

@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：规划；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–3 已完成；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -71,6 +71,8 @@
 出口条件：撤销后没有悬空 PTE；映射引用正确归零；并发 revoke 与缺页无死锁。
 
 ### 阶段 3：VFS 页缓存改造
+
+状态：已完成，记录见 [`../testing/stage3-page-cache.md`](../testing/stage3-page-cache.md)。
 
 - `get_or_load` 检查 `Retired/Revoking`；`invalidate` 同时扫描 `pages` 与 `retired`。
 - 已映射页先调用 `task.revoke_pages`，等 `map_refs == 0` 后释放。

@@ -1,7 +1,8 @@
 # 页缓存正确性问题与修复记录
 
 日期：2026-12-07
-状态：C1–C6 与后续 W1/N1/A1/E1/R1/G1/X1 已修复，全部 QEMU 场景通过
+状态：C1–C6 与后续 W1/N1/A1/E1/R1/G1/X1 已修复，全部 QEMU 场景通过；
+阶段 3 起写/truncate 失效改为 revoke，本文的 retire-only 描述保留为历史记录
 范围：`madvise-willneed` 分支合并后记录的剩余正确性问题
 
 相关文档：[`vfs-page-cache.md`](vfs-page-cache.md)、
@@ -63,8 +64,10 @@
 - `sys_mmap` 不再把低位的 `MAP_SHARED`/`MAP_PRIVATE` 位截断掉，任务域能正确
   识别映射类型。
 
-`MAP_PRIVATE` 映射在底层文件被写入后看到旧内容，符合 POSIX 对私有映射的
-“未指定”语义；`read()` 一定看到新内容。
+阶段 3 之前，`MAP_PRIVATE` 映射在底层文件被写入后保留旧内容；阶段 3 起，
+写路径在 retire 后调用 `task.revoke_pages` 撤销旧 PTE，下一次访问重缺页并
+看到新内容。`read()` 始终看到新内容。细节见
+[`../testing/stage3-page-cache.md`](../testing/stage3-page-cache.md)。
 
 ### C2. PA/VA 分离
 
@@ -181,8 +184,8 @@ VFS 域替换仍在 `disk-load` 场景中通过。
   `panic` 整个内核；
 - 部分最后一页仍按短读零填充。
 
-仍有限制：`truncate` 变短后，已经建立的映射没有反向映射可撤销 PTE，
-旧页仍可访问；只有下一次缺页会经过 EOF 检查。
+阶段 3 起，`truncate` 变短后通过反向映射撤销旧 PTE，下一次访问重新缺页并
+经过 EOF 检查；不再能静默读取旧页。
 
 ### R1. 部分读失败
 
@@ -210,7 +213,7 @@ VFS 域替换仍在 `disk-load` 场景中通过。
 
 ```text
 只读 MAP_PRIVATE 文件映射
-写已映射文件时，映射保留旧副本，后续 read() 看到新内容
+写/truncate 已映射文件时，旧 PTE 被撤销，下一次访问重缺页
 MAP_SHARED 文件映射返回 EINVAL
 覆盖已有映射的 MAP_FIXED / PROT_EXEC 映射返回 EINVAL
 有映射页或在途加载时拒绝替换 VFS 域（EBUSY）
@@ -226,8 +229,8 @@ unlink / 覆盖 rename 失效目标文件页
 
 这些不属于本轮正确性问题：
 
-- `truncate` 变短后，已经建立的映射没有反向映射可撤销 PTE；旧页仍可访问，
-  只有下一次缺页会经过 EOF 检查；
+- `truncate`/写失效的 revoke 是同步的，逐页调用并整 TLB 广播；见
+  `memory-object-known-issues.md` 的 `REVOKE-3`、`REVOKE-8`；
 - 真正的 `SIGBUS` 尚未实现，越界缺页以退出码 139 终止任务；
 - `MADV_WILLNEED` 仍是同步填充，单次最多 1024 页；
 - 匿名映射 `MADV_DONTNEED`、堆/栈 `madvise`、跨 region 和未实现 advice
@@ -247,7 +250,7 @@ unlink / 覆盖 rename 失效目标文件页
 - `/tests/pagecache` 输出：
 
 ```text
-C_PAGECACHE_OK fresh=B mapped=A after=B append=AB
+C_PAGECACHE_OK fresh=B mapped=B after=B append=AB
 C_PAGECACHE_DONE rc=0
 ```
 

@@ -1,7 +1,7 @@
 # 内存对象与页面管理已知问题
 
-日期：2026-12-11
-状态：跟踪中；阶段 0、1 暂不修复的问题
+日期：2026-12-12
+状态：跟踪中；阶段 0–3 暂不修复的问题
 范围：`memory-object-implementation-order.md` 各阶段实现中尚未解决、但后续可以
 修复的缺陷、统计口径和验证缺口。设计上的待定决策不在这里重复，见
 `design2.md` 第 12 节和实施顺序文档第 4 节
@@ -32,27 +32,28 @@
 ## rmap
 
 | 编号 | 阶段 | 问题 | 影响 | 当前处理 | 复查条件 |
-|---|---|---|---|---|---|| RMAP-1 | 1 | `madvise(DONTNEED)` 释放 `mmap` 锁后才撤销 PTE；同一范围被并发 `munmap` 后重新 `mmap` 时没有重新校验 region | 极端并发下 rmap 可能删掉新映射的条目 | 缺页路径已重新校验，`madvise` 未做 | 阶段 2 的 revoke 并发测试，或复用缺页的 region 校验 |
-| RMAP-2 | 1 | 非 `CLONE_VM` 的子进程复制普通帧，不是 `CachedPageRef`；rmap 登记子进程 PTE，但 VFS `map_refs` 不计子进程 | revoke 会撤销子进程 PTE，VFS 引用计数低于实际映射数；是否保留子进程私有副本需要决策 | rmap 照常复制，等 revoke 实现再定 | 阶段 3 VFS revoke；决定是否改为复制 `CachedPageRef` 或不复制子进程 rmap |
-| RMAP-3 | 1 | `execve` 清理没有独立测试场景 | 旧地址空间 rmap 是否清空只由 shell 的 exec 路径间接覆盖 | 依赖 `AddressSpace::Drop` | 阶段 3 前补一个“映射后 exec”场景 |
-| RMAP-4 | 1 | `AddressSpace::Drop` 先清 rmap，`VmSpace` 随后才释放 `CachedPageRef` | 进程退出与 VFS revoke 并发时存在 rmap 已空、`map_refs` 仍大于零的窗口 | 阶段 1 不处理 | 阶段 2 revoke 协议和退出并发测试 |
+|---|---|---|---|---|---|
+| RMAP-1 | 1 | `madvise(DONTNEED)` 释放 `mmap` 锁后才撤销 PTE；同一范围被并发 `munmap` 后重新 `mmap` 时没有重新校验 region | 极端并发下 rmap 可能删掉新映射的条目 | 缺页路径已重新校验，`madvise` 未做 | 复用缺页的 region 校验，或补 madvise 并发场景 |
+| RMAP-4 | 1 | `AddressSpace::Drop` 先清 rmap，`VmSpace` 随后才释放 `CachedPageRef` | 进程退出与 VFS revoke 并发时存在 rmap 已空、`map_refs` 仍大于零的窗口 | revoke 跳过已注销空间，引用由退出路径的 `put_page` 递减；阶段 3 未观察到泄漏 | 进程退出与写并发测试 |
 | RMAP-5 | 1 | `mremap` 未实现 | VA 移动后 rmap 不会更新；实现 `mremap` 时必须同时迁移条目 | 无 | 实现 `mremap` 时 |
 | RMAP-6 | 1 | `remove_space` 线性扫描全部 VA 条目 | 大进程退出时是 O(n)，当前规模可接受 | 无 | 映射数量上千或退出延迟明显时改为按空间索引 |
-| RMAP-7 | 1 | 锁序约定：缺页和 fork 走 `mmap → address_space → rmap`；revoke 不能持有 rmap 再取 address_space | 阶段 2 若违反会死锁 | 阶段 1 没有反向路径 | 阶段 2 `revoke_pages` 设计评审和并发测试 |
-| RMAP-8 | 1 | 缺页 `VmSpace::map` 失败时，`CachedPageRef` 可能在地址空间锁内析构并调用 VFS `put_page` | 极低概率的 ENOMEM 路径会在锁内跨域调用 | 保持现有错误处理 | 阶段 2/3 调整映射失败处理时一并修 |
+| RMAP-7 | 3 | 锁序约定：缺页和 fork 走 `mmap → address_space → rmap`；revoke 走 `rmap → address_space`，且 unmap 产生的 `put_page` 进入延迟队列 | 违反会死锁或持锁跨域 | 阶段 3 用全局延迟队列实现 | 新增 revoke 调用方或修改 `CachedPageRef::drop` 时 |
+| RMAP-8 | 1 | 缺页 `VmSpace::map` 失败时，`CachedPageRef` 可能在地址空间锁内析构并调用 VFS `put_page` | 极低概率的 ENOMEM 路径会在锁内跨域调用 | 保持现有错误处理；revoke 和缺页回滚已走延迟队列，这条失败路径未改 | 调整映射失败处理时一并修 |
 | RMAP-9 | 1 | rmap 只有 `ObjectKey::File(PageKey)` | swap 页没有 rmap 条目 | 预留枚举 | 阶段 5 virtmem 落地时加 `Swap` 变体并接入 |
-| RMAP-10 | 0、1 | 只在 QEMU 验证，K3 未跑 | 板端 SMP、TLB 和存储时序可能暴露新问题 | QEMU 1/2/8 核通过 | 阶段 2 完成后上板回归 |
+| RMAP-10 | 0–3 | 只在 QEMU 验证，K3 未跑 | 板端 SMP、TLB 和存储时序可能暴露新问题 | QEMU 1/2/4/8 核通过 | 阶段 3 完成后上板回归 |
+| RMAP-11 | 3 | fork 懒共享按父进程 rmap 的 VA 撤销子进程复制页；rmap 条目丢失的文件页会保留私有快照 | 这类页写后不再与页缓存一致 | 依赖 rmap 完整性；`REVOKE-4` 的残留条目会放大该问题 | rmap 条目数与缺页次数长期不一致时 |
 
 ## revoke
 
 | 编号 | 阶段 | 问题 | 影响 | 当前处理 | 复查条件 |
 |---|---|---|---|---|---|
-| REVOKE-1 | 2 | 没有端到端触发 `revoke_pages` 的路径 | 接口只通过构建和原有回归验证，撤销逻辑未实际跑过 | 等 VFS 在退休映射页时调用 | 阶段 3 接入 `invalidate` 并补测试 |
-| REVOKE-2 | 2 | `VmSpace::unmap` 在地址空间锁内析构 `CachedPageRef`，随后跨域调用 VFS `put_page` | 违反“不持锁跨域”；如果 VFS 仍持有页缓存锁会死锁 | 依赖调用方先释放 VFS 锁 | 阶段 3 检查 VFS revoke 调用点，必要时改成延迟 `put_page` |
-| REVOKE-3 | 2 | 远程 TLB 刷新是 SBI 整 TLB 广播 | 每次撤销都刷新所有 hart，粒度粗 | 先保证正确性 | 撤销频繁或性能敏感时改为按地址范围 |
-| REVOKE-4 | 2 | 版本或物理地址不匹配的映射被跳过，rmap 条目留在表里 | 条目要等下一次缺页覆盖或地址空间销毁才清理 | 不主动删除 | 阶段 3 观察 rmap 条目是否长期偏高 |
-| REVOKE-5 | 2 | `execve`、热替换和 SMP revoke 没有直接场景 | 弱引用表的注销/重新登记只靠代码审查 | 无 | 阶段 3 和板端回归 |
-| REVOKE-6 | 2 | fork 子空间的 rmap 复制改为查询子页表取物理地址，但没有单独的撤销测试 | 私有帧与对象页的 paddr/generation 匹配没有实际验证 | 代码已按子页表查询 | 阶段 3 的 fork + 文件失效场景 |
+| REVOKE-3 | 2、3 | 远程 TLB 刷新是 SBI 整 TLB 广播，且失效路径对每个映射页单独调用一次 `revoke_pages`；SBI 调用返回不等于所有 hart 已完成刷新 | 每次撤销都刷新所有 hart；大范围 truncate 会放大成多次广播；理论上存在远端仍在用旧 PTE 时帧被释放的窗口 | 延迟 `put_page` 已把释放移到广播之后，但没有等待远端确认 | 上板前补 TLB shootdown 完成屏障；撤销频繁时改为按地址范围批量刷新 |
+| REVOKE-4 | 2、3 | 版本或物理地址不匹配的映射被跳过，rmap 条目留在表里 | 条目要等下一次缺页覆盖或地址空间销毁才清理；`get_or_load` 多次 yield 重试仍清不掉时返回 `EBUSY`，缺页任务被终止 | 不主动删除；有界重试避免悬空 PTE | rmap 条目长期偏高或出现 `EBUSY` 日志时 |
+| REVOKE-5 | 2、3 | 热替换和 SMP revoke 压力没有直接场景 | 弱引用表在替换窗口内的行为只靠代码审查；`execve` 已由 `exec-rmap` 覆盖 | 无 | 板端回归或热替换测试 |
+| REVOKE-7 | 3 | `MADV_DONTNEED` 复用带 revoke 的 `invalidate`，没有“只作用于调用者”的策略位 | 其他进程映射同一页时会被一并撤销；内容未变，只多一次缺页 | 接受，保持 retired 不长期存在 | 需要严格 Linux 语义时增加只失效未映射页的模式 |
+| REVOKE-8 | 3 | revoke 在写者/读者调用栈内同步完成 | `write`、`ftruncate` 的延迟包含跨域调用和 TLB shootdown；缺页遇到 retired 页也会同步撤销 | 同步实现，先保证正确性 | 写延迟或并发吞吐成为问题时改异步完成队列 |
+| REVOKE-9 | 3 | 没有“缺页与写并发”的压力测试 | 阶段 3 的 generation 校验只在代码路径上覆盖；fork 后跨进程 revoke 有测试，但同页高并发缺页没有 | 依赖单次校验和有界 yield 重试 | 增加多线程 mmap/写压力场景或板端测试 |
+| REVOKE-10 | 3 | 缺页在安装 PTE 后多调用一次 `page_generation_is_current` | 每个文件缺页多一次跨域调用 | 只加在 mmap 缺页，`read()` 不加 | 缺页开销明显时合并进 `get_page` 或改成批量校验 |
 
 ## 不在本文记录的内容
 
