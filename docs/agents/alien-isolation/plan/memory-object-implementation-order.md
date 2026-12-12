@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–9 已完成；阶段 9B/9C/10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–9B 已完成；阶段 9C/10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -167,14 +167,14 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 ### 阶段 9B：可观测性与策略输入
 
-状态：计划。
+状态：已完成，记录见 [`../testing/stage9b-observability.md`](../testing/stage9b-observability.md)。
 
 - 文件/匿名 region 的 resident/swapped 统计（`VIRTMEM-27`），让执行器只靠
   `/dev/vmpolicy` 就能做决策。
 - VFS 原生事件上报（`VIRTMEM-23`），不再由 task 事后补发。
 - 事件种类覆盖 `REGION_CREATE/DESTROY`、`FAULT`、`PREFETCH`、`SWAP_IN/OUT`、
   `PRESSURE`；校验 `sampling_ms` 的事件合并效果。
-- 热替换后的按域统计与口径（`OBS-6`）。
+- VFS 失效事件由 VFS 原生推送；热替换后的按域统计（`OBS-6`）仍留在 known issues。
 
 出口条件：`/dev/vmpolicy` 快照与 `/proc/pagecache`、`/proc/rmap` 的对应计数
 一致；执行器不需要读旁路 procfs 就能判断文件页/swap 页驻留。

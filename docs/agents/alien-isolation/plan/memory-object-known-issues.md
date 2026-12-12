@@ -11,6 +11,7 @@
 [`../testing/stage7-policy.md`](../testing/stage7-policy.md)、
 [`../testing/stage8-rmap-revoke.md`](../testing/stage8-rmap-revoke.md)、
 [`../testing/stage9-quota-pressure.md`](../testing/stage9-quota-pressure.md)、
+[`../testing/stage9b-observability.md`](../testing/stage9b-observability.md)、
 [`../testing/swap-hardening.md`](../testing/swap-hardening.md)、
 [`pagecache-known-issues.md`](pagecache-known-issues.md)
 
@@ -72,10 +73,9 @@
 | VIRTMEM-19 | 7 | 事件读取在 SETUP 后切换为二进制流；poll 非阻塞；与文本读取共用同一设备实例 | 执行器需要轮询；没有共享环或阻塞等待 | 每次 read 消费事件；只有执行器 pid 能 read/poll；队列满丢最旧并计数 | 引入异步事件队列或 poll 唤醒时 |
 | VIRTMEM-21 | 7 | 默认文件预取仍关闭，只有显式 Sequential 计划才预取 | 没有执行器时顺序读仍逐页缺页 | 保持阶段 3 行为，便于对比 | 需要内核默认预取时给 task 一个默认深度 |
 | VIRTMEM-22 | 7、9 | VFS 在低于 `FRAME_PRESSURE_HEADROOM` 时淘汰干净页；swap-in `ENOMEM` 时强制 reclaim；slot 满仍 `ENOMEM` | 全局低水位已响应，但多域同时耗尽没有直接压力场景 | 阶段 9 加 `relieve_pressure` 和 force reclaim | 可配置全局上限或板端小内存压力测试 |
-| VIRTMEM-23 | 7 | VFS 没有原生事件推送；预取事件由 task 在调用 VFS 后补发 | 执行器看不到 VFS 内部的 invalidate/eviction 事件 | 文件计划存 VFS，统计走 `/proc/pagecache` | 需要完整 VFS 事件源时 |
+| VIRTMEM-23 | 7、9B | VFS 已原生推送 `INVALIDATE`；LRU 淘汰仍只有全局 `evictions` 计数 | 执行器能看到写/truncate 失效，但看不到页缓存淘汰事件 | 阶段 9B 加 `policy_event` 和 `INVALIDATE`；`EVICT` 只预留事件号 | 需要在淘汰点推送或做共享环时 |
 | VIRTMEM-24 | 7 | `CANCEL` 只实现 `KEEP_PAGES`；`DRAIN`、`DROP_CLEAN`、`DROP_ALL_CLEAN` 未实现 | 不能按模式释放干净页或停止新计划 | 返回 `ENOSYS`，避免静默丢页 | 反向回收和 drain 语义完整后 |
 | VIRTMEM-25 | 7 | 私有 fork 重新分配 region id，但父计划不迁移；执行器崩溃后只能靠 TTL/租约过期 | 子进程需要重新提计划；过期窗口内旧计划仍生效 | 计划接收时夹到租约结束 | 需要计划继承或更快失效时 |
-| VIRTMEM-27 | 7 | 快照里 File/Anon region 的 resident/swapped 恒为 0 | 执行器只能从 Swap region 读驻留统计，文件页统计要读 `/proc/pagecache` | 先只统计 swap object 页 | VFS 提供按 inode 页统计时 |
 | VIRTMEM-28 | 7 | `virtmem` 仍是一个全局 `STATE` 锁；policy/objects/reclaim 只是代码拆分 | 同一对象的换出与策略查询串行；跨对象并发受限 | 文件拆分降低维护成本，未改锁粒度 | 真实后端或高并发场景 |
 | VIRTMEM-29 | 9 | 普通 `Box`/`Vec` 分配与 `fork`/`clone_vm_space` 仍使用 panic 分配；域堆返回空指针后调用方可能 abort | 极端压力下域或 fork 可能崩溃 | 页面/swap、mmap、brk、ELF 已改 try；fork/普通堆未改 | 分配器支持 fallible 或 fork 路径改造时 |
 | VIRTMEM-30 | 9 | 域预算按域而非进程，且并发检查与插入非原子；全局低水位回收缺直接压力场景 | 一个进程可耗尽 task 域预算；多域耗尽路径未实测 | 75% 域上限加 `FRAME_RESERVE`；压力路径已实现 | 按地址空间记账、可配置全局上限或板端小内存测试 |

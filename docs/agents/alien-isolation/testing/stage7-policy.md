@@ -211,6 +211,7 @@ C_POLICY_SWAP_OK a_resident=2048 b_resident=2048 b_swapped=64 data=0
 - 默认文件预取仍关闭，只有显式 Sequential 计划才预取。
 - 事件读取没有阻塞等待或共享环，执行器需要轮询 `poll`/`read`。
 - 压力回收只响应 swap resident 上限，不响应 TCB 全局帧压力。
-- VFS 没有原生事件上报；预取事件由 task 在调用 VFS 后补发。
+- VFS 没有原生事件上报；预取事件由 task 在调用 VFS 后补发。阶段 9B 已补
+  `INVALIDATE` 事件，`EVICT` 仍未推送。
 - `CANCEL` 只实现 `KEEP_PAGES`。
 - 快照中 File/Anon region 的 resident/swapped 仍为 0，只有 Swap region 统计。
