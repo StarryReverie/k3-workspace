@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–8 已完成；阶段 9/9B/9C/10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–9 已完成；阶段 9B/9C/10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -154,7 +154,7 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 ### 阶段 9：内存压力与配额
 
-状态：计划。
+状态：已完成，记录见 [`../testing/stage9-quota-pressure.md`](../testing/stage9-quota-pressure.md)。
 
 - TCB 全局帧硬上限：分配失败返回错误而不是 panic；接口按 `VIRTMEM-1` 落地。
 - VFS/virtmem 预算与全局配额联动：swap resident/slot 之外的池耗尽也能触发回收或

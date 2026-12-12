@@ -10,6 +10,7 @@
 [`../testing/stage1-rmap.md`](../testing/stage1-rmap.md)、
 [`../testing/stage7-policy.md`](../testing/stage7-policy.md)、
 [`../testing/stage8-rmap-revoke.md`](../testing/stage8-rmap-revoke.md)、
+[`../testing/stage9-quota-pressure.md`](../testing/stage9-quota-pressure.md)、
 [`../testing/swap-hardening.md`](../testing/swap-hardening.md)、
 [`pagecache-known-issues.md`](pagecache-known-issues.md)
 
@@ -25,8 +26,8 @@
 
 | 编号 | 阶段 | 问题 | 影响 | 当前处理 | 复查条件 |
 |---|---|---|---|---|---|
-| OBS-1 | 0 | `MemTotal` 是帧分配器管理的页，不含内核镜像和内核堆；bitmap 分配器自用页没有计入 `MemUsed` | `/proc/meminfo` 与 Linux 语义不同，`MemFree` 略高于实际可分配量 | 文档标注为“分配器口径” | virtmem 配额和 TCB 硬上限落地时，改为分配器实际可用页或拆出 `MemManaged` |
-| OBS-2 | 0 | 按域页数包含域堆、页缓存和其他 `sys_alloc_pages` 分配，没有按用途拆分 | 域堆翻倍扩容会让数字偏大，不能直接当作页缓存占用 | 只用于趋势和域间对比 | virtmem 配额、文件页/swap 页分类统计落地时拆分 |
+| OBS-1 | 0、9 | `MemTotal` 是帧分配器管理的页，不含内核镜像和内核堆；bitmap 分配器自用页没有计入 `MemUsed` | `/proc/meminfo` 与 Linux 语义不同，`MemFree` 略高于实际可分配量 | 阶段 9 加 `MemReserved`/`MemAvailable`/`MemDomains`/`MemKernel`；`MemKernel` 是未归域页的差值 | 需要更精确的内核/分配器拆分时 |
+| OBS-2 | 0、9 | 按域页数包含域堆、页缓存和其他 `sys_alloc_pages` 分配，没有按用途拆分 | 域堆翻倍扩容会让数字偏大，不能直接当作页缓存占用 | 阶段 9 加 `MemDomains`/`MemKernel` 与 `frame_budget`；页缓存/swap/域堆仍未分开 | 9B 可观测性阶段 |
 | OBS-3 | 0 | `/proc/meminfo` 从 Linux 风格字段缩成 `MemTotal/MemFree/MemUsed/PageSize` 四项 | 依赖 `MemAvailable`、`Cached` 等字段的工具读不到 | 旧值原本是静态假数据，先保留真实四项 | 有工具或测试需要这些字段时，按真实来源补 |
 | OBS-4 | 0 | `/proc/pagecache` 从 12 行扩到 16 行 | 按固定行数解析的脚本会错位 | 现有测试只按关键字匹配 | 下次改格式时增加行数或改成 `key value` 可扩展格式 |
 | OBS-5 | 0 | `FRAME_IN_USE` 只覆盖 `alloc_frames`/`free_frames` 和 `alloc_frame_trackers`/`FrameTracker::drop` 四条路径 | 新增帧分配入口若忘记计数，`/proc/meminfo` 会偏低 | 代码注释标注两条路径 | 新增分配器、页表池或 DMA 池时检查 |
@@ -56,7 +57,7 @@
 
 | 编号 | 阶段 | 问题 | 影响 | 当前处理 | 复查条件 |
 |---|---|---|---|---|---|
-| VIRTMEM-1 | 4、5 | swap slot/resident 配额已执行；TCB 全局帧硬上限仍只是计数，TCB OOM 仍由分配器 panic 处理 | 内存压力下 swap 层能返回 `ENOMEM`，但全局帧耗尽没有优雅失败 | 阶段 5 先做 swap 自己的预算 | TCB 分配器支持错误返回或全局配额落地时 |
+| VIRTMEM-1 | 4、5、9 | TCB 全局预留（`FRAME_RESERVE`）和 75% 域预算已执行；帧分配失败返回空指针，页面路径返回 `ENOMEM` | 域堆普通 `Box`/`Vec` 分配和 fork/clone 仍可能 abort/panic；预算按域不按进程 | 阶段 9 加 `try_alloc_frames`/`frame_budget` | 普通分配器支持 fallible 或 fork 路径改造时 |
 | VIRTMEM-5 | 4 | `/dev/vmpolicy` 节点只在 VFS 初始化时发现 `virtmem` 域才创建；缺域时打印提示并跳过 | 域启动顺序变化会导致设备节点消失，测试才会发现 | 内核在 VFS 前注册 virtmem；缺失时打印提示 | 调整域初始化顺序或热替换时 |
 | VIRTMEM-6 | 4–7 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 30 场景与 `/proc/vmpolicy` 通过 | 板端回归或热替换测试 |
 | VIRTMEM-7 | 5 | RAM 后端用物理帧保存 slot，不真正减少内存占用 | 换出后帧只是从 swap 页缓存移到槽帧，测试能验证数据但不能验证真实回收 | 阶段 5 只验证机制 | 阶段 6 接真实 swap 后端时 |
@@ -70,12 +71,14 @@
 | VIRTMEM-18 | 7 | 策略作用域只到执行器自己的 pid/地址空间；归属检查用 pid，不是域 capability | 其他进程/线程组不能接受计划；第一个 SETUP 仍可被有权限打开设备的进程抢占 | 第一个 SETUP 的 pid 独占执行器，read/poll/区域都按 pid 过滤 | 需要跨进程策略或域 capability 时 |
 | VIRTMEM-19 | 7 | 事件读取在 SETUP 后切换为二进制流；poll 非阻塞；与文本读取共用同一设备实例 | 执行器需要轮询；没有共享环或阻塞等待 | 每次 read 消费事件；只有执行器 pid 能 read/poll；队列满丢最旧并计数 | 引入异步事件队列或 poll 唤醒时 |
 | VIRTMEM-21 | 7 | 默认文件预取仍关闭，只有显式 Sequential 计划才预取 | 没有执行器时顺序读仍逐页缺页 | 保持阶段 3 行为，便于对比 | 需要内核默认预取时给 task 一个默认深度 |
-| VIRTMEM-22 | 7 | 压力回收只响应 swap resident 上限；slot 满仍 `ENOMEM`，不响应 TCB 全局帧压力 | 其他池耗尽时可能 OOM；slot 配额仍是硬边界 | 复用 `swap_out`，有数据时按计划保护 | 全局配额或真实 swap 后端落地时 |
+| VIRTMEM-22 | 7、9 | VFS 在低于 `FRAME_PRESSURE_HEADROOM` 时淘汰干净页；swap-in `ENOMEM` 时强制 reclaim；slot 满仍 `ENOMEM` | 全局低水位已响应，但多域同时耗尽没有直接压力场景 | 阶段 9 加 `relieve_pressure` 和 force reclaim | 可配置全局上限或板端小内存压力测试 |
 | VIRTMEM-23 | 7 | VFS 没有原生事件推送；预取事件由 task 在调用 VFS 后补发 | 执行器看不到 VFS 内部的 invalidate/eviction 事件 | 文件计划存 VFS，统计走 `/proc/pagecache` | 需要完整 VFS 事件源时 |
 | VIRTMEM-24 | 7 | `CANCEL` 只实现 `KEEP_PAGES`；`DRAIN`、`DROP_CLEAN`、`DROP_ALL_CLEAN` 未实现 | 不能按模式释放干净页或停止新计划 | 返回 `ENOSYS`，避免静默丢页 | 反向回收和 drain 语义完整后 |
 | VIRTMEM-25 | 7 | 私有 fork 重新分配 region id，但父计划不迁移；执行器崩溃后只能靠 TTL/租约过期 | 子进程需要重新提计划；过期窗口内旧计划仍生效 | 计划接收时夹到租约结束 | 需要计划继承或更快失效时 |
 | VIRTMEM-27 | 7 | 快照里 File/Anon region 的 resident/swapped 恒为 0 | 执行器只能从 Swap region 读驻留统计，文件页统计要读 `/proc/pagecache` | 先只统计 swap object 页 | VFS 提供按 inode 页统计时 |
 | VIRTMEM-28 | 7 | `virtmem` 仍是一个全局 `STATE` 锁；policy/objects/reclaim 只是代码拆分 | 同一对象的换出与策略查询串行；跨对象并发受限 | 文件拆分降低维护成本，未改锁粒度 | 真实后端或高并发场景 |
+| VIRTMEM-29 | 9 | 普通 `Box`/`Vec` 分配与 `fork`/`clone_vm_space` 仍使用 panic 分配；域堆返回空指针后调用方可能 abort | 极端压力下域或 fork 可能崩溃 | 页面/swap、mmap、brk、ELF 已改 try；fork/普通堆未改 | 分配器支持 fallible 或 fork 路径改造时 |
+| VIRTMEM-30 | 9 | 域预算按域而非进程，且并发检查与插入非原子；全局低水位回收缺直接压力场景 | 一个进程可耗尽 task 域预算；多域耗尽路径未实测 | 75% 域上限加 `FRAME_RESERVE`；压力路径已实现 | 按地址空间记账、可配置全局上限或板端小内存测试 |
 
 ## 不在本文记录的内容
 
