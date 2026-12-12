@@ -126,6 +126,9 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 出口条件：策略执行器能注册、提交计划、取消并恢复；文件预取命中率可测；KV 换出在配额压力下生效。
 
+阶段 7 合并后的 swap 加固（`MAP_SWAP` 的 `MADV_DONTNEED`、`CLONE_VM`
+并发场景）见 [`../testing/swap-hardening.md`](../testing/swap-hardening.md)。
+
 ## 4. Gate 与待定决策
 
 | Gate | 位置 | 不通过时的处理 |
