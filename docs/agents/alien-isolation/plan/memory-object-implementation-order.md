@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–4 已完成；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–5 已完成；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -93,6 +93,8 @@ write/truncate 后旧 PTE 不再指向旧页。
 出口条件：新域随系统启动，现有场景无回归；设备节点可打开，配额计数可读。
 
 ### 阶段 5：swap 后端与 SwapObject
+
+状态：已完成，记录见 [`../testing/stage5-swap.md`](../testing/stage5-swap.md)。
 
 - 先在 virtmem 内部实现 `SwapBackend`，用 RAM 后端跑通 `alloc_slot`/`free_slot`/`read_slot`/`write_slot`。
 - 匿名大块 `mmap` 改为按需缺页并 opt-in 绑定 swap 对象；栈、堆、小对象保持常驻。

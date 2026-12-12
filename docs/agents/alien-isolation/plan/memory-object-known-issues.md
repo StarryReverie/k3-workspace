@@ -1,7 +1,7 @@
 # 内存对象与页面管理已知问题
 
 日期：2026-12-12
-状态：跟踪中；阶段 0–4 暂不修复的问题
+状态：跟踪中；阶段 0–5 暂不修复的问题
 范围：`memory-object-implementation-order.md` 各阶段实现中尚未解决、但后续可以
 修复的缺陷、统计口径和验证缺口。设计上的待定决策不在这里重复，见
 `design2.md` 第 12 节和实施顺序文档第 4 节
@@ -37,9 +37,8 @@
 | RMAP-4 | 1 | `AddressSpace::Drop` 先清 rmap，`VmSpace` 随后才释放 `CachedPageRef` | 进程退出与 VFS revoke 并发时存在 rmap 已空、`map_refs` 仍大于零的窗口 | revoke 跳过已注销空间，引用由退出路径的 `put_page` 递减；阶段 3 未观察到泄漏 | 进程退出与写并发测试 |
 | RMAP-5 | 1 | `mremap` 未实现 | VA 移动后 rmap 不会更新；实现 `mremap` 时必须同时迁移条目 | 无 | 实现 `mremap` 时 |
 | RMAP-6 | 1 | `remove_space` 线性扫描全部 VA 条目 | 大进程退出时是 O(n)，当前规模可接受 | 无 | 映射数量上千或退出延迟明显时改为按空间索引 |
-| RMAP-7 | 3 | 锁序约定：缺页和 fork 走 `mmap → address_space → rmap`；revoke 走 `rmap → address_space`，且 unmap 产生的 `put_page` 进入延迟队列 | 违反会死锁或持锁跨域 | 阶段 3 用全局延迟队列实现 | 新增 revoke 调用方或修改 `CachedPageRef::drop` 时 |
-| RMAP-9 | 1 | rmap 只有 `ObjectKey::File(PageKey)` | swap 页没有 rmap 条目 | 预留枚举 | 阶段 5 virtmem 落地时加 `Swap` 变体并接入 |
-| RMAP-10 | 0–3 | 只在 QEMU 验证，K3 未跑 | 板端 SMP、TLB 和存储时序可能暴露新问题 | QEMU 1/2/4/8 核通过 | 阶段 3 完成后上板回归 |
+| RMAP-7 | 3 | 锁序约定：缺页和 fork 走 `mmap → address_space → rmap`；revoke 走 `rmap → address_space`，且 unmap 产生的 `put_page` 进入延迟队列 | 违反会死锁或持锁跨域 | 阶段 3 用全局延迟队列实现 | 新增 revoke 调用方或修改 `MappedPageRef::drop` 时 |
+| RMAP-10 | 0–5 | 只在 QEMU 验证，K3 未跑 | 板端 SMP、TLB 和存储时序可能暴露新问题 | QEMU 1/2/4/8 核通过 | 阶段 5 完成后上板回归 |
 | RMAP-11 | 3 | fork 懒共享按父进程 rmap 的 VA 撤销子进程复制页；rmap 条目丢失的文件页会保留私有快照 | 这类页写后不再与页缓存一致 | 依赖 rmap 完整性；`REVOKE-4` 的残留条目会放大该问题 | rmap 条目数与缺页次数长期不一致时 |
 
 ## revoke
@@ -58,12 +57,20 @@
 
 | 编号 | 阶段 | 问题 | 影响 | 当前处理 | 复查条件 |
 |---|---|---|---|---|---|
-| VIRTMEM-1 | 4 | 配额只读：`stats()` 暴露 TCB 的 `frame_total/frame_used/domain_pages`，但没有拒绝分配 | 内存压力下不会阻止新的 swap 页，`ENOMEM` 执行点在阶段 5 | 先建立计数和预算形状 | 阶段 5 swap-out 落地时 |
+| VIRTMEM-1 | 4、5 | swap slot/resident 配额已执行；TCB 全局帧硬上限仍只是计数，TCB OOM 仍由分配器 panic 处理 | 内存压力下 swap 层能返回 `ENOMEM`，但全局帧耗尽没有优雅失败 | 阶段 5 先做 swap 自己的预算 | TCB 分配器支持错误返回或全局配额落地时 |
 | VIRTMEM-2 | 4 | `/dev/vmpolicy` 只有固定文本读取，没有 ioctl、事件读取和计划提交 | 策略执行器还不能接入；ABI 版本只用于占位 | 阶段 4 只做打开/关闭/版本/计数 | 阶段 7 策略 ABI |
-| VIRTMEM-3 | 4 | 事件环只有一条 `Start` 事件 | `events` 计数可读，但没有 swap 或压力事件 | 预留容量 64 的环 | 阶段 5 加入 swap-in/out 事件 |
+| VIRTMEM-3 | 4、5 | 事件环已有 `Start`、`SwapOut`、`SwapIn`、`SwapError`，但没有读取接口 | 策略执行器只能看计数，看不到事件内容 | 容量 64 的环 | 阶段 7 事件读取 ABI |
 | VIRTMEM-4 | 4 | 没有 `/proc/vmpolicy/stats` | 调试只能读 `/dev/vmpolicy` 文本 | 设备文本同时输出计数 | 需要结构化统计时补 procfs |
 | VIRTMEM-5 | 4 | `/dev/vmpolicy` 节点只在 VFS 初始化时发现 `virtmem` 域才创建；缺域时打印提示并跳过 | 域启动顺序变化会导致设备节点消失，测试才会发现 | 内核在 VFS 前注册 virtmem；缺失时打印提示 | 调整域初始化顺序或热替换时 |
-| VIRTMEM-6 | 4 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 18 场景通过 | 板端回归或热替换测试 |
+| VIRTMEM-6 | 4、5 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 21 场景通过 | 板端回归或热替换测试 |
+| VIRTMEM-7 | 5 | RAM 后端用物理帧保存 slot，不真正减少内存占用 | 换出后帧只是从 swap 页缓存移到槽帧，测试能验证数据但不能验证真实回收 | 阶段 5 只验证机制 | 阶段 6 接真实 swap 后端时 |
+| VIRTMEM-8 | 5 | 私有 fork 遇到 `MAP_SWAP` 区域返回 `EINVAL` | 带 swap 区域的进程不能 fork；没有对象复制/COW | 明确拒绝，避免静默共享匿名页 | 需要 fork + swap 时实现对象复制或 COW |
+| VIRTMEM-9 | 5 | swap-out 只由 `MADV_PAGEOUT` 显式触发 | 没有内存压力驱动的自动回收；配额压力下不会主动换出 | 先提供可控测试入口 | 阶段 7 策略/回收决策 |
+| VIRTMEM-10 | 5 | `CLONE_VM` 下的并发缺页/换出没有压力测试 | 线程共享地址空间时 revoke 与 swap-in 的竞态只靠代码审查 | 单进程和 fork 拒绝场景已覆盖 | 增加 pthread/裸 clone 测试或板端回归 |
+| VIRTMEM-11 | 5 | swap-in/out 同步完成，slot 读写在 virtmem 锁内做 4 KiB 拷贝 | 大量换出会阻塞同一对象的其他页操作；没有异步 I/O | 先保证正确性 | 真实后端或异步完成队列 |
+| VIRTMEM-12 | 5 | `destroy_swap_object` 遇到在途 swap-out 返回 `EBUSY`；`munmap` 此时把对象留给地址空间析构 | 对象可能延迟到进程退出才释放；没有重试队列 | 保留 id，析构时再删 | 需要及时回收时加重试/引用计数 |
+| VIRTMEM-13 | 5 | `MADV_DONTNEED` 不支持 swap 区域 | 匿名 swap 页不能主动丢弃，只能换出或 munmap | 返回 `EINVAL` | 需要丢弃语义时实现 |
+| VIRTMEM-14 | 5 | RAM 后端容量固定 256 slot、resident 上限 4096 | 测试参数固化；大应用会过早 `ENOMEM` | 测试从 `/dev/vmpolicy` 读取容量自适应 | 阶段 6 真实后端按配置确定 |
 
 ## 不在本文记录的内容
 
