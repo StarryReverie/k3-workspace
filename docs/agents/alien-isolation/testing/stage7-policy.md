@@ -76,6 +76,7 @@ uart/rtc 的 ioctl 分支被任意 command 打崩。
 - 未 `SETUP`：文本统计，保留原有字段；
 - `SETUP` 后：`[u32 count][VmPolicyEvent...]`，每次 read 消费事件；
 - `poll` 只在有事件时返回 `IN`；
+- 事件 `offset` 是对象页号；File region 快照里的 `offset` 是字节偏移；
 - `STATS` 始终走 ioctl。
 
 ## 3. 区域注册
@@ -211,6 +212,7 @@ C_POLICY_SWAP_OK a_resident=2048 b_resident=2048 b_swapped=64 data=0
 - 默认文件预取仍关闭，只有显式 Sequential 计划才预取。
 - 事件读取没有阻塞等待或共享环，执行器需要轮询 `poll`/`read`。
 - 压力回收只响应 swap resident 上限，不响应 TCB 全局帧压力。
-- VFS 没有原生事件上报；预取事件由 task 在调用 VFS 后补发。
+- VFS 没有原生事件上报；预取事件由 task 在调用 VFS 后补发。阶段 9B 已补
+  `INVALIDATE` 事件，`EVICT` 仍未推送。
 - `CANCEL` 只实现 `KEEP_PAGES`。
 - 快照中 File/Anon region 的 resident/swapped 仍为 0，只有 Swap region 统计。
