@@ -1,7 +1,7 @@
 # 内存对象与页面管理已知问题
 
 日期：2026-12-12
-状态：跟踪中；阶段 0–3 暂不修复的问题
+状态：跟踪中；阶段 0–4 暂不修复的问题
 范围：`memory-object-implementation-order.md` 各阶段实现中尚未解决、但后续可以
 修复的缺陷、统计口径和验证缺口。设计上的待定决策不在这里重复，见
 `design2.md` 第 12 节和实施顺序文档第 4 节
@@ -38,7 +38,6 @@
 | RMAP-5 | 1 | `mremap` 未实现 | VA 移动后 rmap 不会更新；实现 `mremap` 时必须同时迁移条目 | 无 | 实现 `mremap` 时 |
 | RMAP-6 | 1 | `remove_space` 线性扫描全部 VA 条目 | 大进程退出时是 O(n)，当前规模可接受 | 无 | 映射数量上千或退出延迟明显时改为按空间索引 |
 | RMAP-7 | 3 | 锁序约定：缺页和 fork 走 `mmap → address_space → rmap`；revoke 走 `rmap → address_space`，且 unmap 产生的 `put_page` 进入延迟队列 | 违反会死锁或持锁跨域 | 阶段 3 用全局延迟队列实现 | 新增 revoke 调用方或修改 `CachedPageRef::drop` 时 |
-| RMAP-8 | 1 | 缺页 `VmSpace::map` 失败时，`CachedPageRef` 可能在地址空间锁内析构并调用 VFS `put_page` | 极低概率的 ENOMEM 路径会在锁内跨域调用 | 保持现有错误处理；revoke 和缺页回滚已走延迟队列，这条失败路径未改 | 调整映射失败处理时一并修 |
 | RMAP-9 | 1 | rmap 只有 `ObjectKey::File(PageKey)` | swap 页没有 rmap 条目 | 预留枚举 | 阶段 5 virtmem 落地时加 `Swap` 变体并接入 |
 | RMAP-10 | 0–3 | 只在 QEMU 验证，K3 未跑 | 板端 SMP、TLB 和存储时序可能暴露新问题 | QEMU 1/2/4/8 核通过 | 阶段 3 完成后上板回归 |
 | RMAP-11 | 3 | fork 懒共享按父进程 rmap 的 VA 撤销子进程复制页；rmap 条目丢失的文件页会保留私有快照 | 这类页写后不再与页缓存一致 | 依赖 rmap 完整性；`REVOKE-4` 的残留条目会放大该问题 | rmap 条目数与缺页次数长期不一致时 |
@@ -54,6 +53,17 @@
 | REVOKE-8 | 3 | revoke 在写者/读者调用栈内同步完成 | `write`、`ftruncate` 的延迟包含跨域调用和 TLB shootdown；缺页遇到 retired 页也会同步撤销 | 同步实现，先保证正确性 | 写延迟或并发吞吐成为问题时改异步完成队列 |
 | REVOKE-9 | 3 | 没有“缺页与写并发”的压力测试 | 阶段 3 的 generation 校验只在代码路径上覆盖；fork 后跨进程 revoke 有测试，但同页高并发缺页没有 | 依赖单次校验和有界 yield 重试 | 增加多线程 mmap/写压力场景或板端测试 |
 | REVOKE-10 | 3 | 缺页在安装 PTE 后多调用一次 `page_generation_is_current` | 每个文件缺页多一次跨域调用 | 只加在 mmap 缺页，`read()` 不加 | 缺页开销明显时合并进 `get_page` 或改成批量校验 |
+
+## virtmem
+
+| 编号 | 阶段 | 问题 | 影响 | 当前处理 | 复查条件 |
+|---|---|---|---|---|---|
+| VIRTMEM-1 | 4 | 配额只读：`stats()` 暴露 TCB 的 `frame_total/frame_used/domain_pages`，但没有拒绝分配 | 内存压力下不会阻止新的 swap 页，`ENOMEM` 执行点在阶段 5 | 先建立计数和预算形状 | 阶段 5 swap-out 落地时 |
+| VIRTMEM-2 | 4 | `/dev/vmpolicy` 只有固定文本读取，没有 ioctl、事件读取和计划提交 | 策略执行器还不能接入；ABI 版本只用于占位 | 阶段 4 只做打开/关闭/版本/计数 | 阶段 7 策略 ABI |
+| VIRTMEM-3 | 4 | 事件环只有一条 `Start` 事件 | `events` 计数可读，但没有 swap 或压力事件 | 预留容量 64 的环 | 阶段 5 加入 swap-in/out 事件 |
+| VIRTMEM-4 | 4 | 没有 `/proc/vmpolicy/stats` | 调试只能读 `/dev/vmpolicy` 文本 | 设备文本同时输出计数 | 需要结构化统计时补 procfs |
+| VIRTMEM-5 | 4 | `/dev/vmpolicy` 节点只在 VFS 初始化时发现 `virtmem` 域才创建；缺域时打印提示并跳过 | 域启动顺序变化会导致设备节点消失，测试才会发现 | 内核在 VFS 前注册 virtmem；缺失时打印提示 | 调整域初始化顺序或热替换时 |
+| VIRTMEM-6 | 4 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 18 场景通过 | 板端回归或热替换测试 |
 
 ## 不在本文记录的内容
 

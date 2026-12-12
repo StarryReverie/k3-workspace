@@ -84,6 +84,9 @@ defer_puts_end()
 
 正常路径只多一次原子读；延迟队列只在 revoke 和缺页回滚期间生效。
 
+缺页的 `VmSpace::map` 失败时也会在锁内析构 `CachedPageRef`；同一段重试流程
+把 `map` 包进延迟队列，`RMAP-8` 记录的低概率 ENOMEM 路径随之关闭。
+
 ### 2.3 fork
 
 `fork` 仍用 `clone_vm_space` 复制全部 VmArea，随后按父进程 rmap 里的 VA
