@@ -84,14 +84,17 @@ PTE 只会在帧被复用后读到错误内容。
 并按 `(space, va, generation)` 清理 `by_page`。不能用 `remove_range`，否则会
 误删同一 VA 上后来建立的新映射。
 
-`/proc/rmap` 新增两行：
+`/proc/rmap` 新增三行：
 
 ```text
-stale_removed
+stale_removed          # 当前地址空间累计
+stale_removed_global   # 所有地址空间 + 已销毁空间的累计
 tlb_failures
 ```
 
-`stale_removed` 统计被清理的旧条目，`tlb_failures` 统计固件拒绝的广播。
+`stale_removed` 属于读者当前的地址空间，`execve` 替换地址空间后从零开始；
+`stale_removed_global` 跨进程累计，包括地址空间销毁后才清理的条目。
+`tlb_failures` 统计固件拒绝的广播。
 
 ## 4. fork 懒共享
 
@@ -130,10 +133,11 @@ rmap 条目完整性现在是 fork 懒共享的硬前提：缺页安装 PTE 和 
 - 主线程 40 轮整文件改写，交替写 `A`/`B`；
 - 读者只接受 `A` 或 `B`，不允许撕裂值；
 - 结束后写 `Z`，逐页校验全部为 `Z`；
-- 检查 `/proc/rmap` 的 `space_entries` 回到基线、`tlb_failures == 0`。
+- 检查 `/proc/rmap` 的 `space_entries` 回到基线、`tlb_failures == 0`，
+  且 `stale_removed_global >= stale_removed`。
 
 ```text
-C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0
+C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0 stale_global=0
 C_RSTRESS_DONE rc=0
 ```
 
@@ -146,7 +150,7 @@ C_RSTRESS_DONE rc=0
 ```text
 C_SWAPTHREAD_OK pages=64 rounds=20 busy=0   (smp=4)
 C_SWAPTHREAD_OK pages=64 rounds=20 busy=0   (smp=8)
-C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0   (smp=4)
+C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0 stale_global=0   (smp=4)
 ```
 
 `busy` 允许大于零，测试只要求最终内容一致。
@@ -157,13 +161,13 @@ C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0   (smp=4)
 PASS proj59 qemu: 30 scenarios
 ```
 
-完整回归日志：`logs/tests/20261212-215036-proj59-*.log`。
+完整回归日志：`logs/tests/20261212-220341-proj59-*.log`。
 
 关键场景输出：
 
 ```text
-C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0
-C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0   (smp=4)
+C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0 stale_global=0
+C_RSTRESS_OK pages=16 rounds=40 readers=2 base=0 stale=0 stale_global=0   (smp=4)
 C_SWAPTHREAD_OK pages=64 rounds=20 busy=0                   (smp=4)
 C_SWAPTHREAD_OK pages=64 rounds=20 busy=0                   (smp=8)
 ```
@@ -179,7 +183,8 @@ achieved tok/s: 388.888889
 
 - SBI 同步结论只对 OpenSBI 1.x 成立；K3 固件需单独确认；
 - rmap 丢失仍无法通过页表扫描发现，只能依赖插入/删除路径的完整性；
-- `stale_removed` 是全局累计值，不按地址空间拆分；
+- `stale_removed` 是地址空间生命周期内的累计值，`execve` 后重新计数；地址空间
+  销毁后才清理的条目只计入 `stale_removed_global`；
 - `revoke-stress` 是短压力（16 页 × 40 轮），不能替代长时间老化测试；
 - `mremap` 仍未实现，rmap 的 VA 迁移问题仍在 known issues 中；
 - 批量接口一次最多处理一个失效批次，超大 `invalidate_all` 会分配同样大的
