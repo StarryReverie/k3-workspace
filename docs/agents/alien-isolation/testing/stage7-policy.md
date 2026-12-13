@@ -263,4 +263,17 @@ faults / seq_run / hit / miss / dirty / idle
 - `dirty` / `idle`：先保留为 0。
 
 `policy-observability` 和 `policy-prefetch` 已增加字段校验；三个策略场景
-通过。完整回归结果见下一条提交记录。
+通过。完整回归：
+
+```text
+PASS proj59 qemu: 32 scenarios
+```
+
+llama2.c：
+
+```text
+OUTPUT: Once upon a time, there was a little girl named Lily. She loved to play outside in the park. One
+achieved tok/s: 234.848485
+```
+
+日志：`logs/tests/20261213-125404-proj59-*.log`。
