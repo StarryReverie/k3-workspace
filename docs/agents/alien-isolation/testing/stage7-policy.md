@@ -48,7 +48,7 @@ VFS:
 ```text
 VmPolicySetup      40 B
 VmPolicyPlan       48 B
-VmPolicyEvent      72 B
+VmPolicyEvent     104 B
 VmPolicySubmit     40 B
 VmPolicyCancel     24 B
 VmPolicySnapshot   24 B
@@ -56,6 +56,22 @@ VmPolicyRegion     96 B
 VmPolicyKeepalive  16 B
 VmPolicyStats     136 B
 ```
+
+`VmPolicyEvent` 按 `design.md` 的字段顺序定义，`type` 在 Rust 里写作
+`r#type`：
+
+```text
+version / type / region_id / vma_id     事件版本、类型、区域、VMA
+object_id / offset / pages / flags      对象身份、对象页号、页数、保留位
+seq / timestamp                         序号与毫秒时间戳
+faults / seq_run                        累计上报缺页数、连续向前事件长度
+hit / miss                              预取命中数、预取加载数（swap-in 记为 miss）
+dirty / idle                            脏页数、空闲提示；当前恒为 0
+```
+
+`vma_id` 目前等于 `region_id`：VMA 拆分、合并和 `mremap` 尚未实现。
+`dirty` / `idle` 字段已经进入 ABI，但内核还没有写回跟踪和空闲采样，
+因此保持 0。
 
 命令号：
 
@@ -182,6 +198,11 @@ C_POLICY_SWAP_OK a_resident=2048 b_resident=2048 b_swapped=64 data=0
 - `policy-abi` 覆盖文本/二进制切换、SETUP、KEEPALIVE、STATS、SNAPSHOT、
   非法计划拒绝、第二执行器 `EPERM`、非执行器读取事件失败、租约过期、
   重新注册和 `/proc/vmpolicy`；
+- `policy-observability` 校验 `VmPolicyEvent` 104 B 布局：`REGION_CREATE` 的
+  `vma_id == region_id`、`faults/seq_run == 0`；`FAULT` 的 `faults/seq_run >= 1`；
+  `INVALIDATE` 的 `region_id == vma_id == 0`；
+- `policy-prefetch` 校验 `PREFETCH` 事件的 `vma_id == region_id`、`pages > 0`、
+  `hit + miss > 0`，以及 `FAULT` 的 `faults/seq_run` 字段；
 - `policy-prefetch` 用 `/tests/llama2` 作为多页文件，Sequential 计划让
   `prefetch_loads` 从 0 增到 29，CANCEL 后快照里 plan 位清零；
 - `policy-swap` 两个 `MAP_SWAP` 区域共 4160 页；A 带 resident 计划保持
@@ -212,7 +233,34 @@ C_POLICY_SWAP_OK a_resident=2048 b_resident=2048 b_swapped=64 data=0
 - 默认文件预取仍关闭，只有显式 Sequential 计划才预取。
 - 事件读取没有阻塞等待或共享环，执行器需要轮询 `poll`/`read`。
 - 压力回收只响应 swap resident 上限，不响应 TCB 全局帧压力。
-- VFS 没有原生事件上报；预取事件由 task 在调用 VFS 后补发。阶段 9B 已补
-  `INVALIDATE` 事件，`EVICT` 仍未推送。
+- VFS 的 `INVALIDATE` 已由阶段 9B 原生推送；`EVICT` 仍未推送。
 - `CANCEL` 只实现 `KEEP_PAGES`。
-- 快照中 File/Anon region 的 resident/swapped 仍为 0，只有 Swap region 统计。
+- 事件 `vma_id` 暂等于 `region_id`，`dirty` / `idle` 暂为 0；跨进程、
+  页版本、PTE accessed/dirty 采样和完整写回结果留到后续阶段。
+- 阶段 9B 后 File region 的 resident 来自页缓存驻留，Anon region 按整段
+  常驻统计；只有 Swap region 同时给出 resident/swapped。
+
+## 11. 事件 ABI 修订（2026-12-13）
+
+阶段 7 最初的事件结构是 72 B（`object_kind` + `value0/value1`），缺少
+`design.md` 中的 VMA 和访问统计字段，执行器无法据此做策略判断。现已改为
+104 B：
+
+```text
+version / type / region_id / vma_id
+object_id / offset / pages / flags
+seq / timestamp
+faults / seq_run / hit / miss / dirty / idle
+```
+
+数据来源：
+
+- `faults` / `seq_run`：virtmem 在 `note_fault` 中按区域累计；`seq_run`
+  在页号回退时重置，同页重复保持不变；
+- `hit` / `miss`：VFS `prefetch` 返回 `PrefetchStats`，task 把本次检查页数、
+  命中数和加载数传给 virtmem；swap-in 记为 `miss`；
+- `vma_id`：暂等于 `region_id`；
+- `dirty` / `idle`：先保留为 0。
+
+`policy-observability` 和 `policy-prefetch` 已增加字段校验；三个策略场景
+通过。完整回归结果见下一条提交记录。

@@ -1,12 +1,14 @@
 # 实际策略执行器计划（阶段 9C）
 
-日期：2026-12-12
-状态：规划
-范围：在现有 `/dev/vmpolicy` ABI v2 上实现真实的用户态策略执行器，
+日期：2026-12-12（2026-12-13 修订）
+状态：**暂缓**；事件 ABI 已按 `design.md` 对齐（`VmPolicyEvent` 104 B），
+执行器实现语言确定为 Rust
+范围：在现有 `/dev/vmpolicy` ABI v2 上实现真实的用户态 Rust 策略运行时，
 先覆盖执行器自己的进程/地址空间
 相关文档：[`memory-object-implementation-order.md`](memory-object-implementation-order.md)、
 [`memory-object-known-issues.md`](memory-object-known-issues.md)、
 [`../testing/stage7-policy.md`](../testing/stage7-policy.md)、
+[`../../../../design.md`](../../../../design.md)、
 [`../../../../design2.md`](../../../../design2.md)
 
 ## 1. 定位
@@ -113,9 +115,21 @@ REGION_CREATE / REGION_DESTROY
 FAULT / PREFETCH
 SWAP_IN / SWAP_OUT / SWAP_ERROR
 PRESSURE / START
+INVALIDATE
 ```
 
-阶段 9C 开始前需要确认每个事件都有实际发送点，缺失的补上。优先依赖：
+事件结构按 `design.md` 的 104 字节布局：`version/type/region_id/vma_id/
+object_id/offset/pages/flags/seq/timestamp/faults/seq_run/hit/miss/dirty/idle`。
+
+字段语义：
+
+- `FAULT`：`faults` 是区域累计缺页数，`seq_run` 是连续向前缺页长度；
+- `PREFETCH`：`pages` 是本次检查页数，`hit`/`miss` 是区域累计预取命中/加载；
+- `SWAP_IN`：计入 `miss`；`SWAP_OUT` 只更新统计；
+- `vma_id` 当前等于 `region_id`；`dirty`/`idle` 先保留为 0；
+- `INVALIDATE` 是 object-scoped，`region_id`/`vma_id` 为 0。
+
+优先依赖：
 
 - `FAULT`：访问模式检测；
 - `PREFETCH`：判断计划是否产生有效预取；
@@ -125,9 +139,25 @@ PRESSURE / START
 统计来源：
 
 - 首选 `/dev/vmpolicy` 的 `SNAPSHOT`/`STATS`；
-- 阶段 9B 完成 `VIRTMEM-27` 后，File/Anon region 也有 resident/swapped；
-- 在 9B 之前，允许执行器读 `/proc/pagecache` 做过渡，但验收要求最终只靠
-  `/dev/vmpolicy`。
+- 阶段 9B 已提供 File/Anon region 的 resident 统计和 VFS 原生
+  `INVALIDATE`，执行器不再需要 `/proc/pagecache` 旁路。
+
+## 5.1 实现语言与宿主
+
+执行器必须用 Rust 实现，结构对齐 `design.md`：
+
+- `Policy` / `PolicyFactory` / `PolicyRegistry`；
+- `Selector` / `RuleTable`，第一版先支持 `Region` 和对象类型；
+- `PolicyInput` / `PolicyOutput` 和 `decide` 批量接口；
+- `SequentialPolicy` / `ResidentPolicy` / `DefaultPolicy`。
+
+第一版仍在工作负载进程内运行。宿主模型二选一，等 Rust 可行性验证后定：
+
+1. Rust musl 可执行程序，把 llama2.c 作为 C staticlib 链入，agent 用 Rust
+   线程；
+2. Rust 策略引擎做成 staticlib，C 宿主建线程并调用 Rust 入口。
+
+`user/capps/policy-*.c` 只是控制面和效果测试，不是执行器实现。
 
 ## 6. 工作负载与测试场景
 
@@ -203,16 +233,18 @@ PRESSURE / START
 ## 9. 依赖与前置
 
 - 阶段 7 控制面：已完成。
-- 阶段 9B：建议先完成 `VIRTMEM-27` 文件/匿名驻留统计和 VFS 原生事件；
-  没有它们，第一版仍可运行，但决策输入不完整。
+- 阶段 9B：已完成；File/Anon 驻留和 VFS 原生 `INVALIDATE` 可用。
+- 事件 ABI：已按 `design.md` 对齐，`VmPolicyEvent` 为 104 B。
 - 阶段 9：全局配额和优雅 `ENOMEM` 让 Resident 策略在真实压力下有明确边界。
 - 不依赖真实块设备 swap 后端；RAM 后端足够验证策略闭环。
 
 ## 10. 风险与待定
 
+- **语言与宿主**：执行器必须用 Rust；Rust musl 运行时和 llama2 C staticlib
+  的集成方式需要先做可行性验证。
 - **预取可能伤害随机负载**：需要窗口、滞回和取消阈值，不能只看一次访问。
 - **事件轮询开销**：当前没有阻塞等待/共享环；agent 需要控制 poll 频率。
-- **统计不完整**：9B 前只能用旁路 procfs，验收时要求切回 `/dev/vmpolicy`。
+- **采样不完整**：只有缺页和预取统计，PTE accessed/dirty 和 idle hint 未实现。
 - **作用域限制**：in-process agent 不能服务其他进程；系统级执行器需要单独设计。
 - **测量噪声**：llama2 的 tok/s 波动较大，验收应同时看缺页/预取计数和多次运行。
 - **策略收益有限**：模型权重首次加载后基本常驻，Sequential 预取主要影响冷启动；
@@ -220,7 +252,8 @@ PRESSURE / START
 
 ## 11. 交付物
 
-- 用户态 agent 库/线程与示例接入；
+- Rust 策略运行时与 `Policy` / `PolicyFactory` / `PolicyRegistry` 实现；
+- in-process agent 线程与示例接入；
 - `policy-exec-*` 场景和测试脚本；
 - `/proc/vmpolicy` 或 agent 自身的决策统计；
 - 阶段 9C 测试记录，包含基线对比数据；

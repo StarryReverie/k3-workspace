@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–9B 已完成；阶段 9C/10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–9B 已完成；阶段 9C 暂缓（事件 ABI 已对齐，执行器用 Rust）；阶段 10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -126,12 +126,16 @@ write/truncate 后旧 PTE 不再指向旧页。
 ### 阶段 7：策略 ABI 与控制面
 
 状态：已完成，记录见 [`../testing/stage7-policy.md`](../testing/stage7-policy.md)。
+事件 ABI 已按 `design.md` 对齐为 104 B（`faults/seq_run/hit/miss/dirty/idle`
+等字段），`vma_id` 暂等于 `region_id`。
 
 - `/dev/vmpolicy` 完整实现：`SETUP`、`SUBMIT`、`CANCEL`、`SNAPSHOT`、`KEEPALIVE`、`STATS`。
 - 事件来自 task、VFS、virtmem；计划在 virtmem 协调，文件页计划交给 VFS，swap 页计划留在 virtmem。
-- 默认行为：文件缺页 `task -> VFS`，swap 缺页 `task -> virtmem`；执行器失效后回默认行为。
+- 默认行为：文件缺页 `task -> VFS`（默认不预取），swap 缺页 `task -> virtmem`；
+  执行器失效后回默认行为。
 - 示例策略：Sequential、Resident、Default；阶段 7 只验证计划参数的效果
   （文件预取、swap 驻留），真实的事件驱动执行器在阶段 9C。
+- `CANCEL` 第一版只实现 `KEEP_PAGES`；`DRAIN`/`REBIND`/`DROP_*` 后续补。
 
 出口条件：控制面能注册、提交计划、取消并恢复；计划参数效果可测；
 真实执行器在阶段 9C 验收。
@@ -181,9 +185,12 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 ### 阶段 9C：实际策略执行器
 
-状态：计划，详细设计见 [`policy-executor.md`](policy-executor.md)。
+状态：**暂缓**，详细设计见 [`policy-executor.md`](policy-executor.md)。
+先完成事件 ABI 对齐（已做），再按 Rust 实现；不先写执行器。
 
-- 用户态 in-process agent：随应用启动，`SETUP` 注册，轮询/读取事件。
+- 用户态 Rust 策略运行时，`Policy` / `PolicyFactory` / `PolicyRegistry`；
+  第一版 in-process agent，只作用于自己的 pid/地址空间。
+- 随应用启动，`SETUP` 注册，轮询/读取事件。
 - 按 region 维护访问历史，检测顺序/随机模式，动态提交/取消 Sequential 计划。
 - 根据 swap 事件与驻留统计维护 Resident 计划，冷区域回默认行为。
 - `KEEPALIVE`、epoch、租约失效与执行器退出恢复。
