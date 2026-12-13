@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–9B 已完成；阶段 9C 暂缓（事件 ABI 已对齐，执行器用 Rust）；阶段 10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–9C 已完成（9C 待合并）；阶段 10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -185,12 +185,14 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 ### 阶段 9C：实际策略执行器
 
-状态：**暂缓**，详细设计见 [`policy-executor.md`](policy-executor.md)。
-先完成事件 ABI 对齐（已做），再按 Rust 实现；不先写执行器。
+状态：**已实现，待合并**，详细设计见 [`policy-executor.md`](policy-executor.md)，
+测试记录见 [`../testing/stage9c-policy-executor.md`](../testing/stage9c-policy-executor.md)。
 
 - 用户态 Rust 策略运行时，`Policy` / `PolicyFactory` / `PolicyRegistry`；
   第一版 in-process agent，只作用于自己的 pid/地址空间。
-- 随应用启动，`SETUP` 注册，轮询/读取事件。
+- `SETUP` 直接建立按 pid 的 `FAULT` 订阅，不依赖 `depth=0` 计划。
+- 随应用启动，轮询/读取事件；agent 固定到独立 hart，避免和单线程工作负载
+  抢同一个核。
 - 按 region 维护访问历史，检测顺序/随机模式，动态提交/取消 Sequential 计划。
 - 根据 swap 事件与驻留统计维护 Resident 计划，冷区域回默认行为。
 - `KEEPALIVE`、epoch、租约失效与执行器退出恢复。

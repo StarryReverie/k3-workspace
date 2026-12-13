@@ -672,7 +672,7 @@ AlienOS 当前 `vmspace` 抽象不一定方便写任意 non-present PTE 位，**
 - 事件聚合、计划协调、默认行为；
 - 事件 ABI 已按 `design.md` 对齐（`VmPolicyEvent` 104 B）；
 - 示例策略：Sequential、Resident、Default；执行器用 Rust 实现，第一版
-  in-process，暂缓到 9C；
+  in-process，9C 已实现；
 - 验收：执行器失效后回默认行为。
 
 ### M6：异步数据路径

@@ -1,13 +1,13 @@
 # 实际策略执行器计划（阶段 9C）
 
 日期：2026-12-12（2026-12-13 修订）
-状态：**暂缓**；事件 ABI 已按 `design.md` 对齐（`VmPolicyEvent` 104 B），
-执行器实现语言确定为 Rust
+状态：**已实现，待合并**；Rust 策略运行时、事件订阅和 9C 场景已通过
 范围：在现有 `/dev/vmpolicy` ABI v2 上实现真实的用户态 Rust 策略运行时，
 先覆盖执行器自己的进程/地址空间
 相关文档：[`memory-object-implementation-order.md`](memory-object-implementation-order.md)、
 [`memory-object-known-issues.md`](memory-object-known-issues.md)、
 [`../testing/stage7-policy.md`](../testing/stage7-policy.md)、
+[`../testing/stage9c-policy-executor.md`](../testing/stage9c-policy-executor.md)、
 [`../../../../design.md`](../../../../design.md)、
 [`../../../../design2.md`](../../../../design2.md)
 
