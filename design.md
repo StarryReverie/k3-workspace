@@ -404,7 +404,7 @@ pub struct VmPolicyPlan {
 
 ### 注册、取消与权限
 
-策略执行器启动后要在内核登记一个注册有效期，并通过 `VMPOLICY_KEEPALIVE` 定期续期。有效期结束或进程退出（地址空间注销）后，内核停止应用该执行器的计划，回到默认行为；关闭 fd 不立即清除注册信息，租约到期是兜底。
+策略执行器启动后要在内核登记一个注册有效期，并通过 `VMPOLICY_KEEPALIVE` 定期续期。`SETUP` 同时建立按 pid 的故障订阅：执行器不需要先提交 `prefetch_depth=0` 的计划，该 pid 的 File region 缺页会按 `sampling_ms` 上报 `FAULT`；新映射在创建时自动继承订阅。订阅跟随租约，`KEEPALIVE` 续期，租约到期后停止。有效期结束或进程退出（地址空间注销）后，内核停止应用该执行器的计划，回到默认行为；关闭 fd 不立即清除注册信息，租约到期是兜底。
 
 `ioctl` 请求包括 `VMPOLICY_SETUP`、`VMPOLICY_SUBMIT`、`VMPOLICY_CANCEL`、`VMPOLICY_SNAPSHOT`、`VMPOLICY_KEEPALIVE` 和 `VMPOLICY_STATS`。`SETUP` 在打开后调用一次，配置采样和队列，`SUBMIT` 负责提交计划批次并返回接受、过期和拒绝的数量。`CANCEL` 撤销区域或全部计划，页面模式见策略框架的取消与生命周期一节，`SNAPSHOT` 返回区域身份、状态和统计，`STATS` 读取内核侧计数。
 

@@ -106,7 +106,8 @@ object-scoped 事件，`faults/seq_run/hit/miss` 由区域事件携带，
   `vma_id` 必须等于 `region_id`，`faults/seq_run` 必须为 0；
 - 触碰 4 个文件页后，快照里 File region 的 resident 至少为 4；
 - 提交文件计划，连续缺页 16 页，`FAULT` 事件数在 `[1, 15]`，offset 在
-  文件页 2..18，`faults/seq_run` 必须大于 0；
+  文件页 2..18，`faults/seq_run` 必须大于 0；由于 `sampling_ms=1000`，
+  扫描前先等待 1100 ms，让订阅者的上一个采样点过期；
 - 在文件页 2 写一个字节，必须收到 `INVALIDATE` 事件，且 `object_id` 与
   region 一致、`region_id == vma_id == 0`、`offset == 2`、`pages == 1`。
 

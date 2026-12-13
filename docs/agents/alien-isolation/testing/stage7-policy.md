@@ -120,6 +120,9 @@ uart/rtc 的 ioctl 分支被任意 command 打崩。
   执行器崩溃后不会无限期预取或保护 swap 页。
 - `SETUP` 的 `sampling_ms` 随计划下发到 task，缺页事件按该周期合并；
   上限 1000 ms，0 按 1 ms 处理。
+- `SETUP` 同时建立按 pid 的 `FAULT` 订阅：File region 的观察者独立于计划，
+  不需要先提交 `depth=0` 计划；新映射自动继承订阅，`KEEPALIVE` 续期，
+  租约到期后停止上报。
 
 ## 5. 计划执行
 
@@ -277,3 +280,23 @@ achieved tok/s: 234.848485
 ```
 
 日志：`logs/tests/20261213-125404-proj59-*.log`。
+
+## 12. 事件订阅（9C-0）
+
+`SETUP` 现在直接建立按 pid 的 `FAULT` 订阅，不再依赖 `prefetch_depth=0`
+的监控计划：
+
+- `MMapRegion` 增加独立的 `RegionObserver`（采样周期、租约截止、上次上报时间）；
+- `SETUP` 为已有 File region 装订阅，`KEEPALIVE` 续期；
+- 新映射创建时查询 `VirtMemDomain::policy_observer` 并立即继承订阅；
+- `policy_after_fault` 先按 observer 上报 `FAULT`，再按 plan 执行预取；
+- 订阅与计划独立，`CANCEL` 只清计划，不影响事件。
+
+新增场景 `policy-subscribe`：不提交任何计划，触碰映射后必须收到 `FAULT`；
+租约过期后 `executor_pid == 0`，过期期间映射的 region 不产生 `FAULT`；
+重新 `SETUP` 后新建映射立即恢复上报。
+
+```text
+C_POLICY_SUB_OK first_faults=3 seq_run=3 expiries=1 stale_faults=0 new_faults=2 sink=104
+C_POLICY_SUB_DONE rc=0
+```

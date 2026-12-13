@@ -570,6 +570,8 @@ AlienOS 当前 `vmspace` 抽象不一定方便写任意 non-present PTE 位，**
 
 - 用户态 Rust 运行时，打开 `/dev/vmpolicy`；第一版是随应用启动的 in-process
   agent，只作用于自己的 pid/地址空间。
+- `SETUP` 建立按 pid 的故障订阅：File region 缺页按 `sampling_ms` 上报
+  `FAULT`，不需要先提交计划；新映射自动继承订阅，订阅随租约续期/失效。
 - 读取事件、路由、调用 `Policy` / `PolicyFactory` / `PolicyRegistry`，提交计划。
 - 计划包含预取深度、回收类别、驻留、写回提示、TTL、epoch。
 - 计划缺失/过期/执行器失效时，回默认行为：
