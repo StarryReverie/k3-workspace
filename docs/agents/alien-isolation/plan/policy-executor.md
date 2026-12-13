@@ -1,19 +1,21 @@
 # 实际策略执行器计划（阶段 9C）
 
 日期：2026-12-12（2026-12-13 修订）
-状态：**暂缓**；事件 ABI 已按 `design.md` 对齐（`VmPolicyEvent` 104 B），
-执行器实现语言确定为 Rust
+状态：**已实现，待合并**；Rust 策略运行时、事件订阅和 9C 场景已通过
 范围：在现有 `/dev/vmpolicy` ABI v2 上实现真实的用户态 Rust 策略运行时，
 先覆盖执行器自己的进程/地址空间
 相关文档：[`memory-object-implementation-order.md`](memory-object-implementation-order.md)、
 [`memory-object-known-issues.md`](memory-object-known-issues.md)、
 [`../testing/stage7-policy.md`](../testing/stage7-policy.md)、
+[`../testing/stage9c-policy-executor.md`](../testing/stage9c-policy-executor.md)、
 [`../../../../design.md`](../../../../design.md)、
 [`../../../../design2.md`](../../../../design2.md)
 
 ## 1. 定位
 
 阶段 7 交付的是**策略控制面**：注册、事件、计划、快照、租约和取消。
+`SETUP` 直接建立按 pid 的故障订阅，执行器不需要先提交 `depth=0` 的计划才能
+看到 `FAULT`；订阅跟随租约，新映射自动继承。
 `policy-prefetch`、`policy-swap` 只验证“提交的计划能产生效果”，不是
 “根据事件做决策”的执行器。
 
