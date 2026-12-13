@@ -68,16 +68,19 @@ VM_POLICY_EVENT_EVICT      = 11
 `PageKey` 的 open handle 推送一条 `INVALIDATE`：
 
 ```text
-object_kind = FILE
+type        = VM_POLICY_EVENT_INVALIDATE
+region_id   = 0
+vma_id      = 0
 object_id   = open handle（与 region 快照的 object_id 一致）
 offset      = 起始对象页号
-pages       = 失效页数
-value0      = 实际失效条目数
+pages       = 实际失效条目数
+flags       = 0
+faults / seq_run / hit / miss / dirty / idle = 0
 ```
 
-事件 `offset` 统一为**对象页号**；File region 快照里的 `offset` 仍是字节
-偏移，执行器需要显式换算。`REGION_CREATE/DESTROY`、`FAULT`、`PREFETCH` 也在
-同一口径下使用页号。
+事件结构按 `design.md` 的 104 字节布局；`region_id`/`vma_id` 为 0 表示
+object-scoped 事件，`faults/seq_run/hit/miss` 由区域事件携带，
+`dirty/idle` 先保留为 0。
 
 该事件不再依赖 task 在调用 VFS 后补发，写/truncate 路径本身就能被执行器看到。
 
@@ -99,12 +102,13 @@ value0      = 实际失效条目数
 - `SETUP`，采样 1000 ms；
 - 建 16 页文件映射（从文件第 2 页开始）和 8 页匿名映射；
 - 匿名 region 的 resident 必须等于 8；
-- `REGION_CREATE` 事件的 `object_id` 必须等于快照 region，`offset` 必须是页号 2；
+- `REGION_CREATE` 事件的 `object_id` 必须等于快照 region，`offset` 必须是页号 2，
+  `vma_id` 必须等于 `region_id`，`faults/seq_run` 必须为 0；
 - 触碰 4 个文件页后，快照里 File region 的 resident 至少为 4；
 - 提交文件计划，连续缺页 16 页，`FAULT` 事件数在 `[1, 15]`，offset 在
-  文件页 2..18；
+  文件页 2..18，`faults/seq_run` 必须大于 0；
 - 在文件页 2 写一个字节，必须收到 `INVALIDATE` 事件，且 `object_id` 与
-  region 一致、`offset == 2`、`pages == 1`。
+  region 一致、`region_id == vma_id == 0`、`offset == 2`、`pages == 1`。
 
 ```text
 C_OBS_OK file_region=2 file_resident=4 anon=8 faults=1 invalidates=1 create=1 invalidate_offset=2 sink=0
@@ -133,7 +137,7 @@ achieved tok/s: 411.764706
 - `EVICT` 事件未在 LRU 淘汰点推送；
 - File `resident` 是页缓存驻留，不是 PTE 映射数；
 - 同一文件的多个 region 按各自 offset/pages 查询缓存，可能重复统计同一页；
-- `INVALIDATE` 是 object-scoped 事件，`region_id` 为 0；执行器按
+- `INVALIDATE` 是 object-scoped 事件，`region_id`/`vma_id` 为 0；执行器按
   `object_id` + 页号匹配 region，必要时换算快照的字节 offset；
 - 热替换后的按域统计（`OBS-6`）仍未处理；
 - 页缓存/swap/域堆的用途拆分仍未完成（`OBS-2`）。

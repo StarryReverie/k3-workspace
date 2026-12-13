@@ -546,56 +546,62 @@ AlienOS 当前 `vmspace` 抽象不一定方便写任意 non-present PTE 位，**
 
 ### 8.1 事件源
 
-| 来源 | 事件 |
-|---|---|
-| task | 缺页、映射创建/销毁、revoke 结果、访问采样 |
-| VFS | 文件页命中/未命中、预取、淘汰、失效 |
-| virtmem | swap 页状态、swap-in/out、内存压力 |
-| TCB | 全局帧压力、配额 |
+| 来源 | 事件 | 当前状态 |
+|---|---|---|
+| task | 缺页、映射创建/销毁、revoke 结果、访问采样 | 缺页和映射生命周期已发送；revoke 结果/访问采样待补 |
+| VFS | 文件页命中/未命中、预取、淘汰、失效 | 预取和 `INVALIDATE` 已发送；命中/未命中随预取事件携带；`EVICT` 待补 |
+| virtmem | swap 页状态、swap-in/out、内存压力 | 已发送 |
+| TCB | 全局帧压力、配额 | 待补 |
 
-- 事件按区域聚合，带 `region_id`、对象、偏移、页数、时间戳、序号。
-- 聚合点建议放在 virtmem（或 policy broker）；`/dev/vmpolicy` 由 virtmem 提供。
-- task/VFS 到 virtmem 的事件投递可以是同步调用或队列；环已被接受，但应避免持锁。
+- 事件按区域聚合，带 `region_id`、`vma_id`、对象、偏移、页数、时间戳、序号和
+  `faults/seq_run/hit/miss/dirty/idle` 统计字段。
+- `vma_id` 目前等于 `region_id`；VMA 拆分、合并和 `mremap` 未实现。
+- 聚合点放在 virtmem；`/dev/vmpolicy` 由 virtmem 提供。
+- task/VFS 到 virtmem 的事件投递是同步调用；环已被接受，但应避免持锁。
 
 ### 8.2 区域与身份
 
 - `region_id` 在 VMA 创建时分配，跨映射稳定。
 - task 创建 VMA 时把区域注册到 virtmem/策略层。
-- `vma_id` 随映射生命周期变化；`mremap` 未实现。
+- `vma_id` 随映射生命周期变化；`mremap` 未实现，当前 `vma_id == region_id`。
 - 区域拆分/合并时策略一致性由 task 和策略层协调。
 
 ### 8.3 策略执行器
 
-- 用户态进程，打开 `/dev/vmpolicy`。
-- 读取事件、路由、调用策略、提交计划。
+- 用户态 Rust 运行时，打开 `/dev/vmpolicy`；第一版是随应用启动的 in-process
+  agent，只作用于自己的 pid/地址空间。
+- 读取事件、路由、调用 `Policy` / `PolicyFactory` / `PolicyRegistry`，提交计划。
 - 计划包含预取深度、回收类别、驻留、写回提示、TTL、epoch。
 - 计划缺失/过期/执行器失效时，回默认行为：
-  - 文件缺页 task → VFS；
+  - 文件缺页 task → VFS（默认不预取）；
   - swap 缺页 task → virtmem；
-  - 有界顺序预取、干净页回收、脏 swap 页写回。
+  - 干净页回收、脏 swap 页写回；有界顺序预取留作后续默认策略。
+- 跨进程/跨域执行器、系统级 daemon 后续单独实现。
 
 ### 8.4 取消
 
-- `DRAIN`：停止新计划，旧计划到期。
-- `IMMEDIATE`：撤销计划，区域回默认。
-- `REBIND`：保留页面，切换策略。
-- `KEEP_PAGES`：撤销计划/在途预取。
-- `DROP_CLEAN`：释放干净页；已映射页走 `task.revoke_pages`。
-- `DROP_ALL_CLEAN`：连预取页一起释放。
+- `KEEP_PAGES`：撤销计划/在途预取；当前唯一实现的模式。
+- `DRAIN`：停止新计划，旧计划到期；接口保留，后续实现。
+- `IMMEDIATE`：撤销计划，区域回默认；后续实现。
+- `REBIND`：保留页面，切换策略；后续实现。
+- `DROP_CLEAN`：释放干净页；已映射页走 `task.revoke_pages`；后续实现。
+- `DROP_ALL_CLEAN`：连预取页一起释放；后续实现。
 - 脏 swap 页先写回；失败保留并记录。
 
 ### 8.5 采样
 
-- 缺页、采样、运行时提示是访问信息来源。
-- 页表 accessed/dirty 位由 task/TCB 采样。
-- 采样周期由执行器设置。
-- 没有提示时，内核/服务根据统计推断空闲和热点区域。
+- 当前访问信息来自缺页和预取事件；事件携带区域累计缺页、连续向前长度和
+  预取命中/加载数。
+- 页表 accessed/dirty 位采样和 idle hint 尚未实现；事件 `dirty`/`idle`
+  字段先保留为 0。
+- 缺页采样周期由执行器通过 `SETUP.sampling_ms` 设置。
+- 没有提示时，执行器根据 `faults/seq_run/hit/miss` 和快照驻留推断热点。
 
 ## 9. 运行时集成
 
 ### 9.1 llama2.c / llama.cpp
 
-- 权重文件：只读 mmap；VFS 文件页缓存 + 顺序预取。
+- 权重文件：只读 mmap；VFS 文件页缓存 + 执行器计划驱动的顺序预取。
 - 配置/分词器：`read()`，同样走 VFS 页缓存。
 - KV cache：匿名内存；opt-in 绑定 swap 对象。
 - 激活/logits：大块匿名；按阈值/提示决定是否 swap。
@@ -615,7 +621,7 @@ AlienOS 当前 `vmspace` 抽象不一定方便写任意 non-present PTE 位，**
 - 以域/区域为单位设置；
 - TCB 提供全局硬上限和按域记账；
 - VFS/virtmem 维护各自预算；
-- 策略执行器通过计划调整预算；
+- 策略执行器通过计划调整预取深度、驻留和回收类别；按区域调整预算留到后续；
 - `/proc/vmpolicy/stats`、`/proc/pagecache` 提供调试数据。
 
 ## 10. 实施阶段
@@ -662,7 +668,9 @@ AlienOS 当前 `vmspace` 抽象不一定方便写任意 non-present PTE 位，**
 
 - `/dev/vmpolicy` 在 virtmem；
 - 事件聚合、计划协调、默认行为；
-- 示例策略：Sequential、Resident、Default；
+- 事件 ABI 已按 `design.md` 对齐（`VmPolicyEvent` 104 B）；
+- 示例策略：Sequential、Resident、Default；执行器用 Rust 实现，第一版
+  in-process，暂缓到 9C；
 - 验收：执行器失效后回默认行为。
 
 ### M6：异步数据路径
