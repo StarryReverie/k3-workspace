@@ -19,8 +19,10 @@ pid/地址空间。
   `Selector` / `RuleTable` / `PolicyInput` / `PolicyOutput`；
 - Sequential / Resident / Default 三个策略已接入；
 - 合成顺序、随机切换、swap 热冷、租约过期、llama2 五类场景通过；
-- llama2 在 2 核上策略版与基线一致（413.33 tok/s）；4/8 核存在
-  QEMU 调度噪声，见第 6 节。
+- 完整回归 `PASS proj59 qemu: 43 scenarios`；
+- llama2 输出与基线一致；QEMU 的 `tok/s` 波动很大（同一基线多次运行
+  238–413），策略版也在同一量级，因此不把 `tok/s` 作为硬门槛。
+  4/8 核的调度噪声见第 6 节。
 
 ## 2. 事件订阅（9C 前置）
 
@@ -160,17 +162,19 @@ C_POLICY_EXEC_LEASE_OK expiries=1 prefetch_before=350 prefetch_after=350
 Once upon a time, there was a little girl named Lily. ...
 ```
 
-2 核：
+2 核（多次运行）：
 
 ```text
-baseline: 413.333333 tok/s
-policy:   413.333333 tok/s
-C_POLICY_EXEC_LLAMA_OK prefetch=0->236 faults=57 upgrades=9 accepted=9
+baseline: 238.461538 / 329.787234 / 413.333333 tok/s
+policy:   135.371179 / 413.333333 / 418.918919 tok/s
+C_POLICY_EXEC_LLAMA_OK prefetch=4..236 faults=54..82 upgrades=5..9
 ```
 
-4/8 核策略版 tok/s 在 173–387 / 126–319 之间波动，基线为 348/323。
-QEMU 的 TCG 调度和 agent 轮询 hart 会放大噪声；2 核结果稳定且与基线一致。
-后续用阻塞读/共享环替代 `poll` 轮询可以消除这部分干扰。
+QEMU TCG 的 `tok/s` 波动很大，基线自身就有 238–413 的范围，策略版落在
+同一量级；验收以输出一致、`FAULT`/`prefetch` 计数和决策统计为准。
+4/8 核策略版同样通过，但 hart 调度和轮询 hart 让 `tok/s` 范围更宽
+（4 核约 93–387，8 核约 126–365；基线 348/323）。
+后续用阻塞读/共享环替代 `poll` 轮询可以缩小这部分噪声。
 
 ## 6. 构建与回归
 
@@ -190,7 +194,13 @@ policy-exec-llama / -smp4 / -smp8
 llama-baseline
 ```
 
-完整回归结果以提交后的 `PASS proj59 qemu: N scenarios` 为准。
+完整回归：
+
+```text
+PASS proj59 qemu: 43 scenarios
+```
+
+日志：`logs/tests/20261213-140616-proj59-*.log`。
 
 ## 7. 限制
 
