@@ -1,7 +1,7 @@
 # 内存对象与页面管理已知问题
 
-日期：2026-12-12
-状态：跟踪中；阶段 0–8 尚未解决的问题
+日期：2026-12-22
+状态：跟踪中；阶段 0–10 尚未解决的问题
 范围：`memory-object-implementation-order.md` 各阶段实现中尚未解决、但后续可以
 修复的缺陷、统计口径和验证缺口。设计上的待定决策不在这里重复，见
 `design2.md` 第 12 节和实施顺序文档第 4 节
@@ -13,6 +13,7 @@
 [`../testing/stage9-quota-pressure.md`](../testing/stage9-quota-pressure.md)、
 [`../testing/stage9b-observability.md`](../testing/stage9b-observability.md)、
 [`../testing/swap-hardening.md`](../testing/swap-hardening.md)、
+[`../testing/stage10-board-acceptance.md`](../testing/stage10-board-acceptance.md)、
 [`pagecache-known-issues.md`](pagecache-known-issues.md)
 
 ## 使用方式
@@ -42,7 +43,6 @@
 | RMAP-5 | 1 | `mremap` 未实现 | VA 移动后 rmap 不会更新；实现 `mremap` 时必须同时迁移条目 | 无 | 实现 `mremap` 时 |
 | RMAP-6 | 1 | `remove_space` 线性扫描全部 VA 条目 | 大进程退出时是 O(n)，当前规模可接受 | 无 | 映射数量上千或退出延迟明显时改为按空间索引 |
 | RMAP-7 | 3、8 | 锁序：缺页/fork 走 `mmap → address_space → rmap`；revoke 先取 rmap 快照并释放，再按 `address_space → rmap` 处理，unmap 产生的 `put_page` 进入延迟队列 | 违反会死锁或持锁跨域 | 阶段 3 用全局延迟队列；阶段 8 批量 revoke 保持同一顺序 | 新增 revoke 调用方或修改 `MappedPageRef::drop` 时 |
-| RMAP-10 | 0–8 | 只在 QEMU 验证，K3 未跑 | 板端 SMP、TLB 和存储时序可能暴露新问题 | QEMU 1/2/4/8 核通过，30 个场景含 4/8 核 revoke/swap 压力 | 上板回归 |
 | RMAP-11 | 3、8 | fork 懒共享仍按父进程 rmap 撤销子进程复制页；`vmspace` 的 `PhysPage` 不暴露对象身份，无法扫描页表兜底 | 若 rmap 整体丢失，文件页会保留私有快照，写后不再与页缓存一致 | 阶段 8 加父页表 PA 校验并清理 stale 条目；rmap 完整性作为硬前提 | rmap 条目数与缺页次数长期不一致，或更换 `vmspace` 依赖可暴露页对象时 |
 
 ## revoke
@@ -53,6 +53,7 @@
 | REVOKE-7 | 3 | `MADV_DONTNEED` 复用带 revoke 的 `invalidate`，没有“只作用于调用者”的策略位 | 其他进程映射同一页时会被一并撤销；内容未变，只多一次缺页 | 接受，保持 retired 不长期存在 | 需要严格 Linux 语义时增加只失效未映射页的模式 |
 | REVOKE-8 | 3 | revoke 在写者/读者调用栈内同步完成 | `write`、`ftruncate` 的延迟包含跨域调用和 TLB shootdown；缺页遇到 retired 页也会同步撤销 | 同步实现，先保证正确性 | 写延迟或并发吞吐成为问题时改异步完成队列 |
 | REVOKE-10 | 3 | 缺页在安装 PTE 后多调用一次 `page_generation_is_current` | 每个文件缺页多一次跨域调用 | 只加在 mmap 缺页，`read()` 不加 | 缺页开销明显时合并进 `get_page` 或改成批量校验 |
+| REVOKE-11 | 8、10 | K3 固件 OpenSBI `k3-br-v1.0.0` 的 RFENCE 是否在返回前等待远程 hart 完成没有直接确认 | 若异步返回，revoke 返回后其他 hart 的旧 TLB 可能短暂存在 | 板端 2/8 核 `revoke-stress`、`swap-thread` 通过，`tlb_failures=0` | 获取固件源码或增加专项同步性测试时 |
 
 ## virtmem
 
@@ -60,7 +61,6 @@
 |---|---|---|---|---|---|
 | VIRTMEM-1 | 4、5、9 | TCB 全局预留（`FRAME_RESERVE`）和 75% 域预算已执行；帧分配失败返回空指针，页面路径返回 `ENOMEM` | 域堆普通 `Box`/`Vec` 分配和 fork/clone 仍可能 abort/panic；预算按域不按进程 | 阶段 9 加 `try_alloc_frames`/`frame_budget` | 普通分配器支持 fallible 或 fork 路径改造时 |
 | VIRTMEM-5 | 4 | `/dev/vmpolicy` 节点只在 VFS 初始化时发现 `virtmem` 域才创建；缺域时打印提示并跳过 | 域启动顺序变化会导致设备节点消失，测试才会发现 | 内核在 VFS 前注册 virtmem；缺失时打印提示 | 调整域初始化顺序或热替换时 |
-| VIRTMEM-6 | 4–7 | `virtmem` 只在 QEMU 2 核验证 | 域热替换、SMP 和 K3 上板未覆盖 | QEMU 30 场景与 `/proc/vmpolicy` 通过 | 板端回归或热替换测试 |
 | VIRTMEM-7 | 5 | RAM 后端用物理帧保存 slot，不真正减少内存占用 | 换出后帧只是从 swap 页缓存移到槽帧，测试能验证数据但不能验证真实回收 | 阶段 5 只验证机制 | 阶段 6 接真实 swap 后端时 |
 | VIRTMEM-8 | 5 | 私有 fork 遇到 `MAP_SWAP` 区域返回 `EINVAL` | 带 swap 区域的进程不能 fork；没有对象复制/COW | 明确拒绝，避免静默共享匿名页 | 需要 fork + swap 时实现对象复制或 COW |
 | VIRTMEM-11 | 5 | swap-in/out 同步完成，slot 读写在 virtmem 锁内做 4 KiB 拷贝 | 大量换出会阻塞同一对象的其他页操作；没有异步 I/O | 先保证正确性 | 真实后端或异步完成队列 |

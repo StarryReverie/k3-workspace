@@ -1,7 +1,7 @@
 # 内存对象与页面管理实施顺序
 
 日期：2026-12-11
-状态：阶段 0–9C 已完成（9C 待合并）；阶段 10 已排期；工作记录，不作为对外正式文档；异步运行时暂缓
+状态：阶段 0–10 已完成（阶段 10 待合并）；工作记录，不作为对外正式文档；异步运行时暂缓
 范围：`design2.md`、`virtmem-domain-design.md`、`swap-domain-design.md` 的机制落地顺序，
 从 task rmap 到策略执行器。异步完成队列、跨域 future 与 swap 异步回写不在本期
 
@@ -11,6 +11,7 @@
 [`vfs-page-cache.md`](vfs-page-cache.md)、
 [`pagecache-known-issues.md`](pagecache-known-issues.md)、
 [`policy-executor.md`](policy-executor.md)、
+[`../testing/stage10-board-acceptance.md`](../testing/stage10-board-acceptance.md)、
 [`llm-prefetch.md`](llm-prefetch.md)
 
 ## 1. 结论
@@ -185,7 +186,7 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 ### 阶段 9C：实际策略执行器
 
-状态：**已实现，待合并**，详细设计见 [`policy-executor.md`](policy-executor.md)，
+状态：已完成，详细设计见 [`policy-executor.md`](policy-executor.md)，
 测试记录见 [`../testing/stage9c-policy-executor.md`](../testing/stage9c-policy-executor.md)。
 
 - 用户态 Rust 策略运行时，`Policy` / `PolicyFactory` / `PolicyRegistry`；
@@ -204,7 +205,8 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 ### 阶段 10：上板验收
 
-状态：计划。
+状态：**已完成，待合并**，测试记录见
+[`../testing/stage10-board-acceptance.md`](../testing/stage10-board-acceptance.md)。
 
 - K3 1/2/8 核启动、shell、存储回归。
 - 确认板端固件的 RFENCE 完成语义；若不同步，补完成屏障（`REVOKE-3` 的
@@ -215,6 +217,10 @@ write/truncate 后旧 PTE 不再指向旧页。
 
 出口条件：板端无 panic、无泄漏；压力后 rmap/swap/配额计数回到基线；
 执行器负载下数据正确；llama2 输出一致。
+
+板端结果：K3 1/2/8 核 shell 通过，`mem-suite-2`、`policy-suite-2`、
+`storage-read` 和 `smp8-stress` 通过；K3 固件 RFENCE 同步语义仍待确认，
+记录在 `REVOKE-11`。
 
 ## 4. Gate 与待定决策
 

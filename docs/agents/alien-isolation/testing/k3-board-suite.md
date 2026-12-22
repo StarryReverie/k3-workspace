@@ -34,12 +34,15 @@ SD/FAT 读取、PCIe 降级与可选写测试固化成可重复场景。脚本�
 | `storage-read` | shell smp=2 | 通过 SD/FAT 读取 `/mnt/HELLO.TXT` |
 | `pcie-fallback` | shell smp=2 | Port0 Link down、跳过 NVMe、SD 回退 |
 | `storage-write` | shell smp=2，写 feature | 写入、重连后读取、`fatrm` 删除 |
+| `mem-suite-2` | shell smp=2 | 18 项内存、rmap/revoke、swap、配额和策略控制面测试 |
+| `policy-suite-2` | shell smp=2 | Rust 执行器 seq/mixed/swap/lease 和 llama2 对比 |
+| `smp8-stress` | shell smp=8 | 8 核 `swap-thread`、`revoke-stress`、`seq` |
 | `all` | 多个 | `diag-2`、`shell-2`、`shell-8`、`storage-read`、`pcie-fallback` |
 
 `storage-write` 会修改 SD 卡，必须显式传 `--allow-sd-write`，不在 `all` 中。
 `ai-16`、`ai-bind`、`ai-reject`、`vstate`、`vbind`、`ai-core`、
 `ai-preempt`、`ime-core`、`ime-types`、`ime-par` 依赖 16 核、A100、
-RVV 或 IME，也单独执行。
+RVV 或 IME，也单独执行。内存与策略场景可以用别名 `memory` 一起运行。
 
 ## 使用
 
@@ -75,6 +78,10 @@ nix develop
 
 # 使用已有镜像跑完整只读套件
 ./alien-isolation/scripts/test-k3-board.py --no-build all
+
+# 板端内存与策略场景
+./alien-isolation/scripts/test-k3-board.py --no-build memory
+./alien-isolation/scripts/test-k3-board.py --no-build smp8-stress
 
 # 可选写测试
 ./alien-isolation/scripts/test-k3-board.py \
@@ -168,12 +175,19 @@ K3_SDW_PERSIST=K3_SDW_DATA
 K3_SDW_GONE
 ```
 
+2026-12-22 阶段 10 板端内存与策略结果见
+[`stage10-board-acceptance.md`](stage10-board-acceptance.md)。
+
 ## 已知限制
 
 - 板卡会话依赖外部 `ostool` 服务；服务不可用时只能重试。
 - 场景串行执行，不并行占用多块板卡。
 - `boot-k3-board.py` 的 post command 间隔固定为 0.8 秒；长命令可能被串口
-  行编辑破坏，复杂测试应拆成短命令。
+  行编辑破坏，复杂测试应拆成短命令。`--post-marker` 可在复杂套件结束时
+  提前退出等待。
+- 内存和策略套件在同一启动内串行运行。执行器关闭设备或退出后注册信息保留
+  到租约到期，套件在多个执行器用例之间等待 6 秒。
+- 串口偶发字符损坏，内存与策略套件把结果行输出两次。
 - `persist` 阶段验证的是重新连接板卡会话后文件仍存在；脚本不主动控制
   电源循环。
 - 8 核场景可能丢失部分 hart 日志；脚本以 shell 提示符为启动标记。
