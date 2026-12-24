@@ -2,7 +2,8 @@
 
 日期：2026-12-23  
 分支：父仓库与 `alien-isolation` 子模块均为 `async-prefetch`  
-相关文档：[`design2.md`](../../../../design2.md)、[`virtmem-domain-design.md`](../../../../virtmem-domain-design.md)、[`swap-domain-design.md`](../../../../swap-domain-design.md)、[`llm-prefetch.md`](llm-prefetch.md)、[`vfs-page-cache.md`](vfs-page-cache.md)
+相关文档：[`design2.md`](../../../../design2.md)、[`virtmem-domain-design.md`](../../../../virtmem-domain-design.md)、[`swap-domain-design.md`](../../../../swap-domain-design.md)、[`llm-prefetch.md`](llm-prefetch.md)、[`vfs-page-cache.md`](vfs-page-cache.md)  
+后续 benchmark 结果与分析：[`agent-prefetch-benchmark.md`](agent-prefetch-benchmark.md)（2026-12-24，QEMU 与 K3 大文件测试）
 
 ## 1. 已提交内容
 
