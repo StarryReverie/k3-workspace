@@ -100,6 +100,11 @@ def parse_args() -> argparse.Namespace:
         help="command to send after the marker; may be repeated",
     )
     parser.add_argument(
+        "--post-command-slow",
+        action="store_true",
+        help="send post-command characters one at a time to reduce serial drops",
+    )
+    parser.add_argument(
         "--post-wait",
         type=float,
         default=2.0,
@@ -411,7 +416,13 @@ def main() -> int:
             if marker_seen and not exit_sent and time.monotonic() >= post_next_at:
                 if post_index < len(args.post_command):
                     cmd = args.post_command[post_index]
-                    send(cmd.encode() + b"\r")
+                    if args.post_command_slow:
+                        for byte in cmd.encode("utf-8"):
+                            send(bytes([byte]))
+                            time.sleep(0.08)
+                        send(b"\r")
+                    else:
+                        send(cmd.encode() + b"\r")
                     log(f"> {cmd}")
                     post_index += 1
                     post_next_at = time.monotonic() + 0.8
@@ -442,6 +453,11 @@ def main() -> int:
                 log("U-Boot prompt seen")
                 prompt_at = time.monotonic()
                 interrupting = False
+
+            if not marker_seen and b"EQOS_DMA_MODE_SWR stuck" in text:
+                log("network init failed: EQOS_DMA_MODE_SWR stuck")
+                finish()
+                break
 
             if args.marker.encode() in text and not marker_seen and stage == "wait":
                 marker_seen = True
